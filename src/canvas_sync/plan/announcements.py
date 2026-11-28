@@ -120,7 +120,6 @@ def diff_type(
     for path, old in sorted(b.items()):
         if path in paired:
             continue
-        msg = f"{path}: deleted from Canvas; announcements with replies are refused at push"
         risks: tuple[Risk, ...] = ()
         if posted_now(old, clock):
             msg = f"{path}: already posted; students may have seen it, and it is deleted"

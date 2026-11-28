@@ -26,7 +26,7 @@ from canvas_sync.remote.guard import (
     SubmissionGuard,
 )
 from tests.fake_canvas.core import FakeCanvas
-from tests.fake_canvas.discussion_topics import add_announcement, add_reply
+from tests.fake_canvas.discussion_topics import add_announcement, add_reply, add_topic
 from tests.helpers import guard_fake as gf
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -510,6 +510,21 @@ def test_announcement_delete_message_names_the_reply_count(fake: FakeCanvas) -> 
         "announcements/a.md: has 2 replies; announcements with replies are never deleted "
         "(set published: false to hide it)"
     )
+
+
+def test_announcement_delete_refused_for_graded_discussion_or_non_announcement(
+    fake: FakeCanvas,
+) -> None:
+    graded = add_announcement(fake, "G", assignment_id=77)
+    plain = add_topic(fake, "P")  # a discussion, not an announcement
+    unmarked = add_announcement(fake, "U")
+    del fake.state("discussion_topics")["topics"][unmarked["id"]]["is_announcement"]
+    for t in (graded, plain, unmarked):
+        with pytest.raises(
+            GuardBlocked, match=rf"announcements/a.md: Canvas topic {t['id']} is not"
+        ):
+            make_guard(fake).assert_allowed(ann_delete(t["id"]), set())
+    assert fake.writes() == []
 
 
 def test_announcement_delete_of_a_missing_topic_is_allowed(fake: FakeCanvas) -> None:

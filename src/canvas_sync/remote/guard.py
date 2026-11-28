@@ -175,14 +175,18 @@ class SubmissionGuard:
         live = self._get_optional(f"/courses/{self.config.course_id}/discussion_topics/{tid}", path)
         if live is None:
             return _Evaluation([], [])
+        if (
+            live.get("is_announcement") is not True
+            or live.get("assignment_id") is not None
+            or live.get("assignment") is not None
+        ):
+            msg = f"{path}: Canvas topic {tid} is not an announcement; refusing to delete"
+            return _Evaluation([Risk(RiskKind.HAS_SUBMISSIONS, msg, None)], [msg])
         n = live.get("discussion_subentry_count")
-        if isinstance(n, int) and not isinstance(n, bool) and n == 0:
+        isint = isinstance(n, int) and not isinstance(n, bool)
+        if isint and n == 0:
             return _Evaluation([], [])
-        has = (
-            f"has {n} replies"
-            if isinstance(n, int) and not isinstance(n, bool)
-            else ("reply count unknown")
-        )
+        has = f"has {n} replies" if isint else "could not confirm it has no replies"
         msg = (
             f"{path}: {has}; announcements with replies are never deleted "
             "(set published: false to hide it)"

@@ -428,7 +428,9 @@ def test_announcement_with_missing_reply_count_counts_as_having_replies() -> Non
     t = add_announcement(fake, "Hi", "<p>x</p>", discussion_subentry_count=None)
     assert "discussion_subentry_count" not in fake.state("discussion_topics")["topics"][t["id"]]
     plan = diff(course({"announcements/hi.md": ann(canvas_id=t["id"])}), course({}), differs())
-    with pytest.raises(GuardBlocked, match="announcements/hi.md: reply count unknown"):
+    with pytest.raises(
+        GuardBlocked, match="announcements/hi.md: could not confirm it has no replies"
+    ):
         apply(plan, fake.client("write"), apply_ctx(fake), confirmed=set())
     assert fake.writes() == []
 
