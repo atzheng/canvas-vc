@@ -3,6 +3,7 @@ every scenario against FakeCanvas. Nothing here touches the network."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -302,13 +303,39 @@ def harness(fake: FakeCanvas, tmp_path: Path) -> Harness:
     )
 
 
-def test_every_scenario_against_fake_canvas(fake: FakeCanvas, harness: Harness) -> None:
+# Scenarios share one clone and run in order on the sandbox. Offline, each runs in its own fresh
+# fake; the few that build on an earlier scenario's pushed state replay those first (same order).
+_PREREQS: dict[str, tuple[str, ...]] = {
+    "override_removal": ("override_added_for_test_student",),
+    "access_restored": ("override_added_for_test_student", "override_removal"),
+}
+_BY_NAME = {fn.__name__: fn for fn in SCENARIOS}
+
+
+def test_scenario_params_cover_every_scenario() -> None:
+    """A scenario added to SCENARIOS is parametrized automatically; prerequisites must exist and
+    come earlier in the list."""
+    ids = [p.id for p in _SCENARIO_PARAMS]
+    assert ids == [fn.__name__ for fn in SCENARIOS]
+    assert len(set(ids)) == len(ids)
+    for name, pre in _PREREQS.items():
+        assert all(ids.index(q) < ids.index(name) for q in pre)
+
+
+_SCENARIO_PARAMS = [pytest.param(fn, id=fn.__name__) for fn in SCENARIOS]
+
+
+@pytest.mark.parametrize("scenario", _SCENARIO_PARAMS)
+def test_scenario_against_fake_canvas(
+    scenario: Callable[[Harness], str], fake: FakeCanvas, harness: Harness
+) -> None:
     real = add_assignment(fake, "Real Homework", description="<p>mine</p>", points_possible=5)
     harness.seed()
     harness.clone()
     assert harness.suite_files() and "assignments/real-homework.md" not in harness.suite_files()
-    outcomes: dict[str, Any] = {fn.__name__: fn(harness) for fn in SCENARIOS}
-    assert len(outcomes) == len(SCENARIOS)
+    for name in _PREREQS.get(scenario.__name__, ()):
+        _BY_NAME[name](harness)
+    assert isinstance(scenario(harness), str)
     stored = fake.state("assignments")["assignments"]
     assert stored[real["id"]]["points_possible"] == 5
     assert all(str(real["id"]) not in r.path for r in fake.log if r.method != "GET")
