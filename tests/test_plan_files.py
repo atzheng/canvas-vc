@@ -12,7 +12,7 @@ from canvas_sync.model.course import Course
 from canvas_sync.model.files import parse_files_meta
 from canvas_sync.model.roster import Roster
 from canvas_sync.plan.core import Action, RiskKind, diff
-from canvas_sync.plan.files import PlacedFile, diff_type
+from canvas_sync.plan.files import PlacedFile, WrapperPage, diff_type
 
 CFG = CourseConfig.model_validate(
     {"canvas_url": "https://canvas.test", "course_id": 101, "timezone": "America/Vancouver"}
@@ -130,3 +130,49 @@ def test_mass_delete_carries_confirm_risk() -> None:
     assert len(ops) == 2 and all(o.risks for o in ops)
     (op,) = diff_type(course(META), course(META.replace(Y_LINE, "")))  # one of two
     assert op.risks == ()
+
+
+# ---- stable_link wrapper pages (bead 6fu) -----------------------------------------------
+
+STABLE = META.replace(f'sha256: "{SHA_A}"}}', f'sha256: "{SHA_A}", stable_link: true}}')
+STABLE_PAGE = STABLE.replace("stable_link: true", "stable_link: true, stable_page: x-pdf")
+
+
+def test_stable_link_on_creates_wrapper_page() -> None:
+    (op,) = diff_type(course(META), course(STABLE))
+    assert (op.key.path, op.action) == ("files/x.pdf#page", Action.CREATE)
+    assert isinstance(op.after, WrapperPage) and op.after.canvas_id is None
+    assert op.after.file_path == "files/x.pdf" and op.after.title == "x.pdf"
+
+
+def test_new_stable_file_has_file_then_wrapper_create() -> None:
+    new = META + f'  z.txt: {{sha256: "{SHA_C}", stable_link: true}}\n'
+    ops = diff_type(course(META), course(new))
+    assert [(o.key.path, o.action) for o in ops] == [
+        ("files/z.txt", Action.CREATE),
+        ("files/z.txt#page", Action.CREATE),
+    ]
+
+
+def test_replacement_updates_wrapper_in_place() -> None:
+    ops = diff_type(course(STABLE_PAGE), course(STABLE_PAGE.replace(SHA_A, SHA_C)))
+    assert [(o.key.path, o.action) for o in ops] == [
+        ("files/x.pdf", Action.UPLOAD),
+        ("files/x.pdf#page", Action.UPDATE),
+    ]
+    assert isinstance(ops[1].after, WrapperPage) and ops[1].after.canvas_id == "x-pdf"
+
+
+def test_unchanged_stable_file_has_no_ops() -> None:
+    assert diff_type(course(STABLE_PAGE), course(STABLE_PAGE)) == []
+
+
+def test_stable_link_off_is_a_noop_operation_and_delete_leaves_page() -> None:
+    (op,) = diff_type(course(STABLE_PAGE), course(META))
+    assert isinstance(op.after, WrapperPage) and not op.after.managed
+    gone = STABLE_PAGE.replace(
+        f'  x.pdf: {{canvas_id: 1, sha256: "{SHA_A}", stable_link: true, stable_page: x-pdf}}\n', ""
+    )
+    assert [(o.key.path, o.action) for o in diff_type(course(STABLE_PAGE), course(gone))] == [
+        ("files/x.pdf", Action.DELETE)
+    ]

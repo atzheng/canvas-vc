@@ -193,6 +193,7 @@ _NOUN = {
     "ModuleItem": "item",
     "PlacedItem": "item",
     "AssignmentGroup": "group",
+    "WrapperPage": "page",
 }
 
 
@@ -207,7 +208,7 @@ def _label(key: ObjectKey) -> str:
     if key.kind is Kind.MODULE and "#" in key.path:
         return key.path.split("#", 1)[1]
     if key.kind is Kind.FILE:
-        return key.path.removeprefix("files/")
+        return key.path.removeprefix("files/").replace("#page", " (link page)")
     name = key.path.rsplit("/", 1)[-1]
     return name.rsplit(".", 1)[0] if "." in name else name
 

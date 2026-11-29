@@ -28,6 +28,9 @@ class FetchContext:
     # Courses (in priority order) whose relative dates (``week 3 fri``) are kept where they
     # still resolve to the fetched instant; see model/relative.py.
     relative_from: tuple[Course, ...] = ()
+    # url slugs of stable_link wrapper pages; set by fetch_course from the files it read,
+    # and left out of pages/ (they belong to their file's entry)
+    wrapper_pages: frozenset[str] = frozenset()
 
 
 @dataclass

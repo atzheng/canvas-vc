@@ -61,6 +61,27 @@ def _tree_paths(
     return tree, refs
 
 
+def _checked_wrappers(client: CanvasClient, ctx: FetchContext, meta: FilesMeta) -> FilesMeta:
+    """``meta`` with ``stable_page`` dropped where it cannot be a wrapper page: the page is
+    gone from Canvas (the next push re-creates it), or a tracked ``pages/`` object in the
+    previous tree claims that slug (a hand-edited slug must never hide a user page)."""
+    if not any(e.stable_page for e in meta.files.values()):
+        return meta
+    live = {str(p["url"]) for p in client.get(f"/courses/{client.course_id}/pages")}
+    user = {
+        str(o.canvas_id)
+        for k, o in (ctx.previous.objects.items() if ctx.previous is not None else ())
+        if k.kind is Kind.PAGE and o.canvas_id is not None
+    }
+    files = {
+        p: e.model_copy(update={"stable_page": None})
+        if e.stable_page and (e.stable_page not in live or e.stable_page in user)
+        else e
+        for p, e in meta.files.items()
+    }
+    return meta.model_copy(update={"files": files})
+
+
 def fetch_course(
     client: CanvasClient,
     ctx: FetchContext,
@@ -81,6 +102,13 @@ def fetch_course(
     ctx = replace(ctx, roster=cache)
 
     meta = files.read_files_meta(client, ctx, progress=progress)
+    meta = _checked_wrappers(client, ctx, meta)
+    ctx = replace(
+        ctx,
+        wrapper_pages=frozenset(
+            e.stable_page for e in meta.files.values() if e.stable_link and e.stable_page
+        ),
+    )
     tree, refs = _tree_paths(client, ctx, meta)
 
     objects: dict[ObjectKey, CanvasObject] = {}

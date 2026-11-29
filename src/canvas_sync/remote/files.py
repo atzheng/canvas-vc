@@ -42,6 +42,7 @@ from canvas_sync.model.files import FileEntry, FileSettings, FilesMeta
 from canvas_sync.plan.core import Action, Operation
 from canvas_sync.plan.files import PlacedFile, canvas_settings
 from canvas_sync.progress import Progress, safe
+from canvas_sync.remote import wrappers
 from canvas_sync.remote.context import ApplyContext, FetchContext
 from canvas_sync.remote.http import CanvasClient
 
@@ -306,6 +307,7 @@ def read_files_meta(
             path=r.path.removeprefix(_PREFIX),
             sha256=sha,
             stable_link=prev.stable_link if prev is not None else False,
+            stable_page=prev.stable_page if prev is not None and prev.stable_link else None,
             **overrides,
         )
     _save_index(index_file, new_index)
@@ -481,6 +483,8 @@ def upload_bytes(ops: Iterable[Operation], ctx: ApplyContext) -> int:
     for op in ops:
         if op.key.kind is not Kind.FILE or op.action is Action.DELETE or op.after is None:
             continue
+        if wrappers.is_wrapper(op.after):
+            continue
         new = _entry(op.after)
         if op.before is not None and _entry(op.before).sha256 == new.sha256:
             continue
@@ -516,6 +520,9 @@ def preflight(
 ) -> None:
     """Read-only, before the first write: content is available, an existing file is the
     current one in this course at its path, a new file does not collide."""
+    if wrappers.is_wrapper(after):
+        wrappers.preflight(client, after, ctx)
+        return
     new = _entry(after)
     if before is None:
         _content(ctx, new)
@@ -535,6 +542,8 @@ def preflight_delete(client: CanvasClient, before: CanvasObject, ctx: ApplyConte
 def create(client: CanvasClient, obj: CanvasObject, ctx: ApplyContext) -> int | str:
     """Upload a new file; returns its canvas_id. Settings are sent only if Canvas's new file
     differs from the wanted ones."""
+    if wrappers.is_wrapper(obj):
+        return wrappers.create(client, obj, ctx)
     entry = _entry(obj)
     _refuse_existing(client, ctx, entry)
     result = _upload(client, ctx, entry)
@@ -548,6 +557,8 @@ def update(
     """Settings-only change: ``PUT /files/<id>`` with the differing fields (id kept).
     Changed content: one upload with ``on_duplicate=overwrite`` (new id, recorded in
     ``ctx.ids``), then a ``PUT`` only if Canvas did not carry the settings over."""
+    if wrappers.is_wrapper(after):
+        return wrappers.update(client, before, after, ctx)
     old, new = _entry(before), _entry(after)
     live = _current_file(client, ctx, old)
     if new.sha256 and new.sha256 != old.sha256:
@@ -561,3 +572,5 @@ def delete(client: CanvasClient, obj: CanvasObject, ctx: ApplyContext) -> None:
     entry = _entry(obj)
     live = _current_file(client, ctx, entry)
     client.delete(f"/files/{int(live['id'])}")
+    if entry.stable_link and entry.stable_page:
+        _warn(f"{_tree_path(entry)}: link page {entry.stable_page} kept on Canvas")
