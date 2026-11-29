@@ -280,3 +280,22 @@ def test_fix_warns_when_dropping_yaml_comments(tmp_path: Path) -> None:
     seen: list[str] = []
     fix_tree(root, warn=seen.append)
     assert seen == ["modules.yaml: YAML comments are dropped when rewriting to canonical form"]
+
+
+def test_push_check_validation_prints_warnings(tmp_path: Path) -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from canvas_sync.commands.push import check_validation
+
+    ov = '  - students: [pat, "unknown:55"]\n    due: 2025-01-01\n'
+    root = tree(tmp_path, {"assignments/hw.md": HW.format(ov=ov)})
+    (root / ".canvas").mkdir()
+    (root / ".canvas" / "roster-cache.json").write_text(CACHE.model_dump_json(), encoding="utf-8")
+    buf = StringIO()
+    check_validation(root, Console(file=buf, width=200))
+    assert (
+        "warning: assignments/hw.md: student 'unknown:55' is not in the roster cache"
+        in buf.getvalue()
+    )

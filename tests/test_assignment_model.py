@@ -279,3 +279,23 @@ def test_bad_date_error_names_file_key_and_index(tmp_path: Path) -> None:
     f.write_text("---\ntitle: A\noverrides:\n  - section: S\n  - bogus: 1\n---\n")
     with pytest.raises(ValidationError, match=r"assignments/a.md: overrides.2"):
         ASSIGNMENT_SPEC.load(root, CFG)
+
+
+def test_unknown_ref_id_accepts_only_positive_ascii_integers() -> None:
+    from canvas_sync.model.roster import unknown_ref_id
+
+    assert unknown_ref_id("unknown:42") == 42
+    assert unknown_ref_id("unknown:007") == 7
+    for bad in ("amy", "unknown:", "unknown:0", "unknown:-3", "unknown:٣", "unknown:1.5", "42"):
+        assert unknown_ref_id(bad) is None
+
+
+def test_check_override_targets_compares_students_by_id() -> None:
+    roster, cache = Roster(), RosterCache(students={"amy": 1, "bob": 2})
+    sets = [Override(students=["amy"]), Override(students=["unknown:1", "bob"])]
+    errors = [
+        p for p in check_override_targets(sets, roster, cache, "a.md") if p.severity == "error"
+    ]
+    assert len(errors) == 1 and "appears in more than one override" in errors[0].message
+    fine = [Override(students=["amy"]), Override(students=["unknown:9", "bob"])]
+    assert [q.severity for q in check_override_targets(fine, roster, cache, "a.md")] == ["warning"]

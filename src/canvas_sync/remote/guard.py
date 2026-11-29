@@ -19,7 +19,7 @@ from canvas_sync.config import CourseConfig
 from canvas_sync.errors import CanvasAPIError, GuardBlocked
 from canvas_sync.model.base import Kind
 from canvas_sync.model.overrides import Override
-from canvas_sync.model.roster import TEST_STUDENT_QUERY, TEST_STUDENT_REF
+from canvas_sync.model.roster import TEST_STUDENT_QUERY, TEST_STUDENT_REF, unknown_ref_id
 from canvas_sync.plan.core import Action, Operation, Risk, RiskKind
 from canvas_sync.remote.http import CanvasClient
 
@@ -70,12 +70,6 @@ def _assignment_id(op: Operation) -> int | None:
         if isinstance(cid, int) and not isinstance(cid, bool):
             return cid
     return None
-
-
-def _unknown_id(ref: str) -> int | None:
-    """The Canvas id in an ``unknown:<id>`` ref, else None."""
-    tail = ref.removeprefix("unknown:")
-    return int(tail) if tail != ref and tail.isdigit() else None
 
 
 def _field(obj: object | None, name: str) -> Any:
@@ -335,8 +329,8 @@ class SubmissionGuard:
 
     def _ids_by_name(self, url: str, names: set[str | None], path: str) -> set[int]:
         wanted = {n for n in names if n is not None}
-        by_id = {n for n in (_unknown_id(w) for w in wanted) if n is not None}
-        wanted = {w for w in wanted if _unknown_id(w) is None}  # "unknown:<id>" carries its id
+        by_id = {n for n in (unknown_ref_id(w) for w in wanted) if n is not None}
+        wanted = {w for w in wanted if unknown_ref_id(w) is None}  # "unknown:<id>" carries its id
         if not wanted:
             return by_id
         found = {int(r["id"]) for r in self._get_list(url, path) if r.get("name") in wanted}
@@ -344,8 +338,8 @@ class SubmissionGuard:
 
     def _student_ids(self, refs: set[str], path: str) -> set[int]:
         """Resolve kept student refs to ids (login_id or sis); aliases are unresolvable."""
-        by_id = {n for n in (_unknown_id(r) for r in refs) if n is not None}
-        refs = {r for r in refs if _unknown_id(r) is None}
+        by_id = {n for n in (unknown_ref_id(r) for r in refs) if n is not None}
+        refs = {r for r in refs if unknown_ref_id(r) is None}
         if TEST_STUDENT_REF in refs:  # the Student View test student, whatever student_ref is
             refs.discard(TEST_STUDENT_REF)
             test_users = self._get_list(

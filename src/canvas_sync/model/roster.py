@@ -98,11 +98,21 @@ def check_override_targets(
             return
         problems.append(TargetProblem(f"{where}: unknown {kind} {name!r}", "error"))
 
-    for o in overrides:
+    owner: dict[int, int] = {}  # student id -> index of the override that first names it
+    for index, o in enumerate(overrides):
         if o.section is not None:
             check("section", o.section, o.section in known_sections)
         if o.group is not None:
             check("group", o.group, o.group in cache.groups)
         for s in o.students or []:
             check("student", s, s in cache.students)
+            # One set per student, compared by id so "amy" and "unknown:<amy's id>" collide.
+            sid = cache.students.get(s)
+            if sid is None:
+                sid = unknown_ref_id(s)
+            if sid is None:
+                continue
+            if owner.setdefault(sid, index) != index:
+                msg = f"{where}: student {s!r} appears in more than one override (same Canvas id)"
+                problems.append(TargetProblem(msg, "error"))
     return problems
