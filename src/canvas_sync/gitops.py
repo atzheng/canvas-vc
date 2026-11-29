@@ -146,6 +146,12 @@ def head_commit(root: Path) -> str | None:
     return _rev(root, "HEAD")
 
 
+def config_values(root: Path, key: str) -> list[str]:
+    """All values of a (multi-valued) git config key; [] when unset."""
+    proc = _run(root, ["config", "--get-all", key], ok=(0, 1))
+    return proc.stdout.decode().splitlines()
+
+
 def ref_commit(root: Path, ref: str = REMOTE_REF) -> str | None:
     return _rev(root, ref)
 
