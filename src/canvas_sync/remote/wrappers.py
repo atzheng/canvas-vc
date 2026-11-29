@@ -10,11 +10,14 @@ at run time. Only page endpoints that ``remote/allowlist.py`` already allows are
 
 from __future__ import annotations
 
+import re
 from html import escape
 from typing import Any
 from urllib.parse import quote
 
-from canvas_sync.errors import CanvasSyncError
+from rich.console import Console
+
+from canvas_sync.errors import CanvasAPIError, CanvasSyncError
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.plan.files import WrapperPage
 from canvas_sync.remote.context import ApplyContext
@@ -71,20 +74,72 @@ def create(client: CanvasClient, obj: CanvasObject, ctx: ApplyContext) -> int | 
     return slug
 
 
+_TAG = re.compile(r"<[^>]*>")
+_ANCHOR = re.compile(r"<a\b[^>]*>.*?</a>", re.S | re.I)
+
+
+def is_wrapper_body(body: str, course_id: int) -> bool:
+    """Is ``body`` a wrapper page's: a file link into this course and nothing else of
+    substance? (Canvas may add attributes or wrap the link; text outside it is not allowed.)"""
+    links = [
+        a
+        for a in _ANCHOR.findall(body)
+        if "instructure_file_link" in a and re.search(rf"/courses/{course_id}/files/\d+", a)
+    ]
+    if not links:
+        return False
+    rest = _TAG.sub("", _ANCHOR.sub("", body)).replace("&nbsp;", " ")
+    return not rest.strip()
+
+
+def _live(client: CanvasClient, ctx: ApplyContext, page: WrapperPage) -> dict[str, Any] | None:
+    """The live page, or None when Canvas no longer has it. Refuses a page that is not a
+    wrapper (a hand-edited ``stable_page`` naming a user page must not be overwritten)."""
+    slug = page.canvas_id
+    if not isinstance(slug, str) or not slug:
+        raise CanvasSyncError(f"{page.file_path}: link page has no url")
+    try:
+        live: Any = client.get_one(_url(ctx, slug))
+    except CanvasAPIError as e:
+        if e.status == 404:
+            return None
+        raise
+    row: dict[str, Any] = live if isinstance(live, dict) else {}  # pyright: ignore[reportUnknownVariableType]
+    if not is_wrapper_body(str(row.get("body") or ""), ctx.config.course_id):
+        raise CanvasSyncError(
+            f"{page.file_path}: stable_page {slug} is not a link page for this file "
+            "(it has other content); not touched"
+        )
+    return row
+
+
+def preflight(client: CanvasClient, after: CanvasObject, ctx: ApplyContext) -> None:
+    """Read-only, before any write: an existing page to update is really a wrapper."""
+    page = _page(after)
+    if page.managed and page.canvas_id is not None:
+        _live(client, ctx, page)
+
+
 def update(
     client: CanvasClient, before: CanvasObject, after: CanvasObject, ctx: ApplyContext
 ) -> None:
     """Point the existing page at the file's current id and match its published state.
     The title is never sent (Canvas would change the page's url with it). A no-op for an
-    unmanaged page (``stable_link`` turned off)."""
+    unmanaged page (``stable_link`` turned off). A page that is gone is created again."""
     new = _page(after)
     if not new.managed:
         return
-    slug = new.canvas_id
-    if not isinstance(slug, str) or not slug:
-        raise CanvasSyncError(f"{new.file_path}: link page has no url")
-    live: Any = client.get_one(_url(ctx, slug))
-    row: dict[str, Any] = live if isinstance(live, dict) else {}  # pyright: ignore[reportUnknownVariableType]
+    row = _live(client, ctx, new)
+    if row is None:
+        create(client, new, ctx)
+        Console(stderr=True).print(
+            f"warning: {new.file_path}: link page {new.canvas_id} is gone; re-created at a new URL",
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
+        return
+    slug = str(new.canvas_id)
     fields: dict[str, Any] = {}
     body = _body(ctx, new)
     if row.get("body") != body:

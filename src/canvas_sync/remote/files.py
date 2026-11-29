@@ -521,7 +521,8 @@ def preflight(
     """Read-only, before the first write: content is available, an existing file is the
     current one in this course at its path, a new file does not collide."""
     if wrappers.is_wrapper(after):
-        return  # wrapper pages: nothing to check before the file operations ran
+        wrappers.preflight(client, after, ctx)
+        return
     new = _entry(after)
     if before is None:
         _content(ctx, new)

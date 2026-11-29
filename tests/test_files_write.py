@@ -525,3 +525,75 @@ def test_deleting_stable_file_keeps_wrapper_page_and_warns(
     assert writes(fake) == [f"DELETE /files/{s.notes['id']}"]
     assert slug in {p["url"] for p in _pages(fake).values()}
     assert f"link page {slug} kept on Canvas" in capsys.readouterr().err
+
+
+def test_wrapper_update_refuses_a_user_page_in_preflight(
+    fake: FakeCanvas, s: Seed, repo: Path
+) -> None:
+    from canvas_sync.plan.files import WrapperPage
+
+    before = _pages(fake)[s.page["page_id"]]["body"]
+    ctx = ctx_for(fake, repo)
+    page = WrapperPage(canvas_id=s.page["url"], file_path="files/notes.txt", title="notes.txt")
+    fake.log.clear()
+    with pytest.raises(CanvasSyncError, match="files/notes.txt: stable_page .* not a link page"):
+        remote_files.preflight(fake.client("write"), page, page, ctx)
+        remote_files.update(fake.client("write"), page, page, ctx)
+    with pytest.raises(CanvasSyncError, match="not a link page"):
+        remote_files.update(fake.client("write"), page, page, ctx)
+    assert writes(fake) == []
+    assert _pages(fake)[s.page["page_id"]]["body"] == before
+
+
+def test_validate_rejects_stable_page_equal_to_a_pages_slug(
+    fake: FakeCanvas, s: Seed, repo: Path
+) -> None:
+    from canvas_sync.commands.validate import validate_tree
+
+    _set_stable(repo, "lectures/01.pdf", f"    stable_page: {s.page['url']}\n")
+    msgs = [str(i) for i in validate_tree(repo)]
+    assert any(
+        "files.lectures/01.pdf: stable_page" in m and "is also pages/reading.md" in m for m in msgs
+    ), msgs
+
+
+def test_fetch_never_hides_a_user_page_named_by_stable_page(
+    fake: FakeCanvas, s: Seed, repo: Path
+) -> None:
+    _set_stable(repo, "lectures/01.pdf", f"    stable_page: {s.page['url']}\n")
+    # canvas/main still has the page tracked and no stable_page: a fetch keeps pages/reading.md
+    run_fetch(repo, fake.client("read"), load_config(repo))
+    assert (repo / "pages/reading.md").exists()
+
+
+def test_deleted_wrapper_page_is_recreated_by_next_push(
+    fake: FakeCanvas, s: Seed, repo: Path
+) -> None:
+    _set_stable(repo, "lectures/01.pdf")
+    push(fake, repo)
+    old = _wrapper_row(fake, "01.pdf")
+    del _pages(fake)[old["page_id"]]
+    run_fetch(repo, fake.client("read"), load_config(repo))
+    git(repo, "merge", "-q", "--no-edit", "canvas/main")
+    assert "stable_page" not in (repo / "files/_meta.yaml").read_text()
+    (repo / "files/lectures/01.pdf").write_bytes(b"slides v2")
+    commit(repo)
+    result, out = push(fake, repo)
+    assert result.ok, out
+    row = _wrapper_row(fake, "01.pdf")
+    assert f"/files/{by_name(fake, '01.pdf')['id']}" in row["body"]
+
+
+def test_update_on_404_recreates_with_warning(
+    fake: FakeCanvas, s: Seed, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_stable(repo, "lectures/01.pdf")
+    push(fake, repo)
+    old = _wrapper_row(fake, "01.pdf")
+    del _pages(fake)[old["page_id"]]  # gone, but the tree still names it
+    (repo / "files/lectures/01.pdf").write_bytes(b"slides v2")
+    commit(repo)
+    result, out = push(fake, repo)
+    assert result.ok, out
+    assert "re-created at a new URL" in capsys.readouterr().err
+    assert _wrapper_row(fake, "01.pdf")["body"]
