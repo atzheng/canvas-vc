@@ -21,11 +21,23 @@ datetime ``==`` ignores ``fold``.
 
 Seconds are preserved (Canvas commonly uses 23:59:59): ``format_local`` omits
 ``:SS`` only when seconds are zero.
+
+Relative dates (term rollover)
+------------------------------
+``week N <day> [HH:MM]`` (e.g. ``week 3 fri 23:59``) is resolved against a ``Term``
+(``term_start`` and ``term_breaks`` from course.yaml). The result is a ``RelativeDT``: a
+``datetime`` that also remembers the text it was written as, so ``format_local`` writes the
+relative form back. It compares and converts like the instant it resolves to; ``replace``
+or arithmetic yields a plain datetime or a copy without the text (``format_local`` then writes
+the absolute form).
 """
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time
+import re
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, SupportsIndex
 from zoneinfo import ZoneInfo
 
 from canvas_sync.errors import ValidationError
@@ -35,6 +47,106 @@ LocalDT = datetime  # always timezone-aware, in the course zone, microseconds = 
 _FORMAT = "%Y-%m-%d %H:%M"
 _FORMAT_SECONDS = "%Y-%m-%d %H:%M:%S"
 
+MAX_WEEK = 200
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WEEK_WORD = re.compile(r"week\b", re.IGNORECASE)
+_RELATIVE = re.compile(
+    r"week\s+(-?\d+)\s+([a-z]+)(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?", re.IGNORECASE
+)
+
+
+class RelativeDT(datetime):
+    """A resolved datetime that remembers its relative text (``week 3 fri 23:59``)."""
+
+    relative: str = ""
+
+    @classmethod
+    def of(cls, dt: datetime, text: str) -> RelativeDT:
+        out = cls(
+            dt.year,
+            dt.month,
+            dt.day,
+            dt.hour,
+            dt.minute,
+            dt.second,
+            0,
+            dt.tzinfo,
+            fold=dt.fold,
+        )
+        out.relative = text
+        return out
+
+    def __reduce_ex__(self, protocol: SupportsIndex) -> tuple[Any, ...]:  # type: ignore[override]
+        """Copy, deepcopy and pickle keep the relative text."""
+        plain = datetime(
+            self.year,
+            self.month,
+            self.day,
+            self.hour,
+            self.minute,
+            self.second,
+            0,
+            self.tzinfo,
+            fold=self.fold,
+        )
+        return (_restore_relative, (plain, self.relative))
+
+
+def _restore_relative(plain: datetime, text: str) -> RelativeDT:
+    return RelativeDT.of(plain, text)
+
+
+@dataclass(frozen=True)
+class Term:
+    """Week numbering: week 1 is the Monday-Sunday week containing ``start``; weeks that
+    contain a date of ``breaks`` are not counted."""
+
+    start: date
+    breaks: tuple[date, ...] = ()
+
+    def monday_of(self, week: int) -> date:
+        """Monday of week ``week`` (>= 1)."""
+        if not 1 <= week <= MAX_WEEK:
+            raise ValidationError(f"week {week} is out of range: weeks are 1 to {MAX_WEEK}")
+        first = self.start - timedelta(days=self.start.weekday())
+        offbeat = sorted({b - timedelta(days=b.weekday()) for b in self.breaks})
+        cand = first + timedelta(weeks=week - 1)
+        for b in offbeat:
+            if b < first:
+                continue
+            if b <= cand:
+                cand += timedelta(weeks=1)
+            else:
+                break
+        return cand
+
+
+def _relative(text: str, tz: ZoneInfo, default_time: time, term: Term | None) -> LocalDT:
+    m = _RELATIVE.fullmatch(text)
+    if m is None:
+        raise ValidationError(f"invalid relative date {text!r}: expected week N <mon..sun> [HH:MM]")
+    week, day = int(m[1]), m[2].lower()
+    if day not in _DAYS:
+        raise ValidationError(
+            f"invalid relative date {text!r}: unknown day {m[2]!r} (use mon, tue, wed, thu, "
+            "fri, sat or sun)"
+        )
+    if week < 1:
+        raise ValidationError(f"invalid relative date {text!r}: weeks start at 1")
+    if week > MAX_WEEK:
+        raise ValidationError(f"invalid relative date {text!r}: weeks are 1 to {MAX_WEEK}")
+    if term is None:
+        raise ValidationError(f"relative date {text!r} needs term_start in course.yaml")
+    if m[3] is None:
+        at = default_time
+    else:
+        try:
+            at = time(int(m[3]), int(m[4]), int(m[5] or 0))
+        except ValueError:
+            raise ValidationError(f"invalid relative date {text!r}: bad time") from None
+    d = term.monday_of(week) + timedelta(days=_DAYS.index(day))
+    return RelativeDT.of(_normalise(datetime.combine(d, at), tz), text)
+
 
 def _normalise(naive: datetime, tz: ZoneInfo) -> LocalDT:
     """Attach ``tz`` (fold=0) and normalise via UTC so nonexistent times are fixed."""
@@ -42,12 +154,15 @@ def _normalise(naive: datetime, tz: ZoneInfo) -> LocalDT:
     return naive.replace(tzinfo=tz).astimezone(UTC).astimezone(tz)
 
 
-def parse_local(value: str | date | datetime, tz: ZoneInfo, default_time: time) -> LocalDT:
+def parse_local(
+    value: str | date | datetime, tz: ZoneInfo, default_time: time, term: Term | None = None
+) -> LocalDT:
     """Parse a date or datetime in course-local time.
 
     Accepts ``"YYYY-MM-DD"`` (uses ``default_time``), ``"YYYY-MM-DD HH:MM"``,
     a ``date`` or a ``datetime``. Naive datetimes are taken as local; aware
-    ones are converted to ``tz``.
+    ones are converted to ``tz``. ``week N <day> [HH:MM]`` is resolved against ``term``
+    (ValidationError when there is none) and the result remembers its text.
     """
     if not isinstance(value, str | date):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise ValidationError(f"invalid date {value!r}: expected a string or date")
@@ -58,6 +173,8 @@ def parse_local(value: str | date | datetime, tz: ZoneInfo, default_time: time) 
     if isinstance(value, date):
         return _normalise(datetime.combine(value, default_time), tz)
     text = value.strip()
+    if _WEEK_WORD.match(text):
+        return _relative(text, tz, default_time, term)
     try:
         if len(text) == 10:
             return _normalise(datetime.combine(date.fromisoformat(text), default_time), tz)
@@ -70,7 +187,10 @@ def parse_local(value: str | date | datetime, tz: ZoneInfo, default_time: time) 
 
 
 def format_local(dt: LocalDT) -> str:
-    """``"YYYY-MM-DD HH:MM"``, or with ``:SS`` appended if seconds are non-zero."""
+    """``"YYYY-MM-DD HH:MM"``, or with ``:SS`` appended if seconds are non-zero. A relative
+    date (``RelativeDT``) is written in its relative form."""
+    if isinstance(dt, RelativeDT) and dt.relative:
+        return dt.relative
     return dt.strftime(_FORMAT if dt.second == 0 else _FORMAT_SECONDS)
 
 

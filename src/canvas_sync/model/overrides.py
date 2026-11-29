@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from canvas_sync.dates import LocalDT, parse_local
+from canvas_sync.dates import LocalDT, Term, parse_local
 from canvas_sync.errors import ValidationError
 
 KEY_ORDER = ["section", "group", "students", "title", "unlock", "due", "lock"]
@@ -102,7 +102,12 @@ def validate_overrides(overrides: Iterable[Override], what: str = "overrides") -
 
 
 def parse_override_dates(
-    raw: dict[str, Any], tz: ZoneInfo, unlock_time: time, due_time: time, index: int = 1
+    raw: dict[str, Any],
+    tz: ZoneInfo,
+    unlock_time: time,
+    due_time: time,
+    index: int = 1,
+    term: Term | None = None,
 ) -> dict[str, Any]:
     """Copy of a raw override mapping with unlock/due/lock parsed to LocalDT.
 
@@ -112,7 +117,9 @@ def parse_override_dates(
     for key in DATE_KEYS:
         if out.get(key) is not None:
             try:
-                out[key] = parse_local(out[key], tz, unlock_time if key == "unlock" else due_time)
+                out[key] = parse_local(
+                    out[key], tz, unlock_time if key == "unlock" else due_time, term
+                )
             except ValidationError as e:
                 raise ValidationError(f"override {index}: {key}: {e}") from None
     return out

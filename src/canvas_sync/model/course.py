@@ -28,6 +28,8 @@ CONFIG_KEY_ORDER = [
     "canvas_url",
     "course_id",
     "timezone",
+    "term_start",
+    "term_breaks",
     "token_env",
     "student_ref",
     "files_root",

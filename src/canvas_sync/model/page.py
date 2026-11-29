@@ -44,7 +44,12 @@ def _parse(text: str, source: str, cfg: CourseConfig) -> Page:
             raise ValidationError(f"{source}: unknown frontmatter key {key!r}")
     meta = {k: v for k, v in meta.items() if v is not None}
     if "publish_at" in meta:
-        meta["publish_at"] = parse_local(meta["publish_at"], cfg.tz, cfg.defaults.unlock_time)
+        try:
+            meta["publish_at"] = parse_local(
+                meta["publish_at"], cfg.tz, cfg.defaults.unlock_time, cfg.term
+            )
+        except ValidationError as e:
+            raise ValidationError(f"{source}: publish_at: {e}") from None
     if "canvas_id" in meta:
         meta["canvas_id"] = str(meta["canvas_id"])  # an all-digit slug parses as int
     try:

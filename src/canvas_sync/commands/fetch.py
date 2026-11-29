@@ -76,6 +76,28 @@ def committed_inputs(root: Path, config: CourseConfig) -> tuple[CourseConfig, Ig
     return config, committed_ignore(root, head)
 
 
+def _head_course(root: Path) -> Course | None:
+    """HEAD as a Course, or None without HEAD or when it does not load (fetch must still
+    work; relative dates are then simply not kept)."""
+    head = gitops.head_commit(root)
+    if head is None:
+        return None
+    try:
+        return gitops.load_course_at(root, head)
+    except (CanvasSyncError, PydanticValidationError):
+        return None
+
+
+def snapshot_config(head: CourseConfig, previous: Course | None) -> CourseConfig:
+    """Config for a plain fetch's snapshot: HEAD's, but with the term of the previous
+    canvas/main, so the snapshot's dates stay consistent with its own course.yaml and a
+    term change in HEAD shows up as a diff instead of being undone. Without a previous
+    snapshot, or one with no term_start, HEAD's term is used."""
+    if previous is None or previous.config.term_start is None:
+        return head
+    return head.with_term_of(previous.config)
+
+
 def run_fetch(
     root: Path, client: CanvasClient, config: CourseConfig, progress: Progress | None = None
 ) -> FetchResult:
@@ -89,6 +111,7 @@ def run_fetch(
     config, ignore = committed_inputs(root, config)
     prev = gitops.ref_commit(root)
     previous = gitops.load_course_at(root, prev) if prev else None
+    config = snapshot_config(config, previous)
     bodies = bodies_at(root, prev)
     ctx = FetchContext(
         config=config,
@@ -98,6 +121,8 @@ def run_fetch(
         roster=roster.load_cache(root) if (root / roster.CACHE_PATH).exists() else RosterCache(),
         ignore=ignore,
         blob_store=BlobStore(root),
+        # HEAD's relative dates win; canvas/main's apply where HEAD has no value
+        relative_from=tuple(c for c in (_head_course(root), previous) if c is not None),
     )
     course = fetch_course(client, ctx, root=root, progress=progress)
     live = {k.path for k in course.objects}

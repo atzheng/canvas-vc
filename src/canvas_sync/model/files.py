@@ -313,7 +313,7 @@ def _settings(m: dict[str, Any], cfg: CourseConfig, where: str) -> FileSettings:
         if v is True:
             raise _fail(f"{where}: {f} must be a date or false")
         try:
-            values[f] = parse_local(v, cfg.tz, default)
+            values[f] = parse_local(v, cfg.tz, default, cfg.term)
         except ValidationError as e:
             raise _fail(f"{where}: {f}: {e}") from None
     return FileSettings(**values)

@@ -226,6 +226,7 @@ def _context(
         roster=roster.load_cache(root) if (root / roster.CACHE_PATH).exists() else RosterCache(),
         ignore=ignore,
         blob_store=BlobStore(root),
+        relative_from=(previous,) if previous is not None else (),
     )
 
 
@@ -252,6 +253,9 @@ def check_stale(
     file differ in trivia such as a trailing newline). Raises ``StaleRemote`` naming the
     objects that differ."""
     ctx = _context(root, config, base, bodies_at(root, main))
+    ctx = dataclasses.replace(
+        ctx, config=ctx.config.with_term_of(base.config)
+    )  # like for like with base
     live = fetch_course(client, ctx, root=root)
     old, new = dump_tree(base), dump_tree(live)
     stale: list[str] = []

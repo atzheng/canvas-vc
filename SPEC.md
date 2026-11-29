@@ -263,6 +263,8 @@ canvas_url: https://canvas.ubc.ca
 course_id: 123456
 timezone: America/Vancouver
 token_env: CANVAS_TOKEN
+term_start: 2026-09-03          # optional; week 1 is the Mon-Sun week containing this date
+term_breaks: [2026-10-14]       # optional; any date inside each break week
 
 defaults:
   published: false
@@ -276,6 +278,38 @@ defaults:
 
 Dates are written in local time and converted to UTC when pushed (DST handled
 through `zoneinfo`).
+
+### Relative dates (term rollover)
+
+Anywhere a local date is accepted (assignment `due`/`unlock`/`lock`, override
+dates, page `publish_at`, announcement `post_at`, module `unlock` and its
+overrides, `files/_meta.yaml` defaults, rules and entries) you can write
+`week N <mon|tue|wed|thu|fri|sat|sun> [HH:MM]`, for example
+`due: week 3 fri 23:59`. It is case-insensitive. Without a time it gets the
+same default time as a date-only value for that field.
+
+Week 1 is the Monday-Sunday week containing `term_start` in `course.yaml`.
+Each week containing a date listed in `term_breaks` is skipped and not counted,
+so with a break in the week of Oct 12 the week after Oct 5 is week 7 if Oct 5
+is week 6. A relative date with no `term_start`, a week below 1, an unknown day
+or malformed text is a validation error naming the file.
+
+To reuse the course next term, change `term_start` (and `term_breaks`) and
+push: every relative date moves. Push and plan compare the resolved instants,
+so a relative date equal to the Canvas value is no operation.
+
+A week number must be 1 to 200, and `term_breaks` must not contain a date in
+week 1.
+
+Canvas only stores instants, so fetch keeps the relative form for a field when
+HEAD's value for that same object and field is relative and still resolves to
+the fetched instant (when HEAD has no value there, canvas/main's previous value
+is used instead). Otherwise, for example when the date was changed on Canvas,
+the absolute date is written. The text is resolved under the term in
+canvas/main's own course.yaml, not HEAD's: a plain fetch keeps the previous
+canvas/main's `term_start`/`term_breaks`, so after you roll the term in HEAD
+a fetch changes no dates, and the roll shows as a diff against canvas/main
+until you push (push then writes the new dates and records the new term).
 
 | key          | meaning                                 | pages | assignments | announcements | files | modules |
 |--------------|-----------------------------------------|:-----:|:-----------:|:-------------:|:-----:|:-------:|
