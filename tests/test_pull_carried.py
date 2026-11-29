@@ -69,3 +69,57 @@ def test_pull_nothing_changed(fake: FakeCanvas, s: Seed, repo: Path) -> None:
     fetch(fake, repo)
     ok, out = pull(repo)
     assert ok and "already up to date" in out
+
+
+def test_rebase_locally_deleted_readme_stays_deleted(fake: FakeCanvas, s: Seed, repo: Path) -> None:
+    pushed_repo(fake, repo)
+    git(repo, "rm", "-q", "README.md")
+    git(repo, "commit", "-qm", "drop readme")
+    set_body(fake, "Syllabus", "<p>Remote edit.</p>")
+    fetch(fake, repo)
+    ok, out = pull(repo, rebase=True)
+    assert ok, out
+    assert "README.md" not in tracked(repo)
+    assert not (repo / "README.md").exists()
+    assert ".gitignore" in tracked(repo)
+
+
+def test_second_push_then_pull_rebase(fake: FakeCanvas, s: Seed, repo: Path) -> None:
+    pushed_repo(fake, repo)
+    set_body(fake, "Syllabus", "<p>Remote edit.</p>")
+    fetch(fake, repo)
+    ok, out = pull(repo, rebase=True)
+    assert ok, out
+    edit(repo, "pages/notes.md", "Edited notes.", "Edited again.")
+    commit(repo)
+    result, out = push(fake, repo)
+    assert result.ok, out
+    set_body(fake, "Syllabus", "<p>Second remote edit.</p>")
+    fetch(fake, repo)
+    ok, out = pull(repo, rebase=True)
+    assert ok, out
+    assert {".gitignore", "README.md"} <= tracked(repo)
+    assert "Second remote edit." in (repo / "pages/syllabus.md").read_text()
+    assert "Edited again." in (repo / "pages/notes.md").read_text()
+    assert gitops.is_clean(repo)
+
+
+def test_rebase_warns_when_untracked_file_in_the_way(
+    fake: FakeCanvas, s: Seed, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pushed_repo(fake, repo)
+    set_body(fake, "Syllabus", "<p>Remote edit.</p>")
+    fetch(fake, repo)
+    real = gitops.merge_with_output
+
+    def merge_then_litter(root: Path, rebase: bool = False) -> tuple[int, str]:
+        result = real(root, rebase=rebase)
+        (root / "README.md").write_text("untracked, in the way\n")
+        return result
+
+    monkeypatch.setattr(gitops, "merge_with_output", merge_then_litter)
+    ok, out = pull(repo, rebase=True)
+    assert ok, out
+    assert "warning: could not restore local files" in out
+    assert "README.md" in out
+    assert (repo / "README.md").read_text() == "untracked, in the way\n"
