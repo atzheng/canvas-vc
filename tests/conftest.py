@@ -31,13 +31,27 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_git(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make every test independent of the machine's git config and identity."""
+def _hermetic_git(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Make every test independent of the machine's git config, identity and HOME.
+
+    HOME points at a throwaway directory so no test can write push backups
+    (``~/.canvas-sync``) into the real home, and parallel workers never share it.
+    Tests that care set HOME themselves, which overrides this.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for who in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{who}_NAME", "Test Person")
         monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@example.invalid")
+    # No background gc/maintenance after fixture commits (it races with snapshot tests).
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "gc.auto")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "0")
+    monkeypatch.setenv("GIT_CONFIG_KEY_1", "maintenance.auto")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_1", "false")
 
 
 @pytest.fixture

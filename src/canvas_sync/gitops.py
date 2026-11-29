@@ -615,18 +615,24 @@ def log_commits(
 ) -> list[CommitInfo]:
     """Newest-first commits of ``rev`` (not reachable from ``exclude``) with changed paths.
 
-    Read-only: one ``git log --name-only`` (``--no-optional-locks``); empty for a missing ``rev``.
+    Read-only: one ``git log -z --name-only`` (``--no-optional-locks``), so paths with quotes,
+    backslashes, newlines or non-ASCII come back raw, never C-quoted. Raises ``GitError`` for a
+    missing ``rev``; callers that can tolerate that catch it.
     """
-    args = ["--no-optional-locks", "-c", "core.quotepath=off", "log", f"--max-count={limit}"]
+    args = ["--no-optional-locks", "log", "-z", f"--max-count={limit}"]
     args += ["--no-renames", "--name-only", "--format=%x01%H%x1f%cI%x1f%s", rev]
     if exclude:
         args.append(f"^{exclude}")
     args.append("--")
     out = _run(root, args).stdout.decode(errors="replace")
     commits: list[CommitInfo] = []
-    for chunk in out.split("\x01")[1:]:
-        head, _, rest = chunk.partition("\n")
+    # With -z each header ends at a NUL, then one "\n", then NUL-terminated paths.
+    if not out:
+        return []
+    for chunk in out.removeprefix("\x01").split("\0\x01"):
+        head, _, rest = chunk.partition("\0")
         sha, time, subject = (head.split("\x1f") + ["", ""])[:3]
-        paths = tuple(p for p in rest.split("\n") if p)
+        rest = rest.removeprefix("\n")
+        paths = tuple(p for p in rest.split("\0") if p)
         commits.append(CommitInfo(sha, time, subject, paths))
     return commits

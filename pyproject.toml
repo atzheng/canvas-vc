@@ -23,6 +23,7 @@ canvas = "canvas_sync.cli:app"
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "pytest-xdist>=3.5",
     "hypothesis>=6.100",
     "ruff>=0.5",
     "pyright>=1.1.380",
@@ -37,6 +38,9 @@ packages = ["src/canvas_sync"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Tests are independent (tmp paths, per-test HOME, port 0), so run them in parallel;
+# `-n 0` runs serially (e.g. for a debugger).
+addopts = "-n auto"
 markers = ["integration: needs a real Canvas sandbox course (CANVAS_SANDBOX_URL/COURSE, CANVAS_TOKEN)"]
 
 [tool.ruff]

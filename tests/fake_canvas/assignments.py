@@ -14,10 +14,10 @@ with submissions (Canvas answers 400). ``DELETE`` removes only the assignment re
 ``fake.submissions`` is never touched here (real Canvas soft-deletes them, which the tool must
 never cause), so tests assert on ``fake.log`` that no DELETE reached such an assignment.
 Hide/restore: when an assignment is only visible to overrides, a student with a student or
-section override keeps access; any other student's submission goes to ``workflow_state ==
+section or group override keeps access; any other student's submission goes to ``workflow_state ==
 "deleted"`` (hidden, all else intact) and returns to its previous state once re-assigned (see
-``sync_visibility``; group membership is not modelled). Runs after every override write and
-assignment PUT.
+``sync_visibility``; a group override assigns the members in ``fake.group_members``). Runs
+after every override write and assignment PUT.
 Override writes: ``POST /assignments/:a/overrides`` and ``PUT/DELETE .../overrides/:id`` with a
 body ``{"assignment_override": {...}}``: one of ``course_section_id`` / ``group_id`` /
 ``student_ids``, ``title`` (ad hoc sets default to "N students"), ``due_at`` / ``unlock_at`` /
@@ -47,8 +47,10 @@ def sync_visibility(fake: FakeCanvas, aid: int) -> None:
 
     When an assignment is only visible to overrides, a student with no student or section
     override has their submission set to ``workflow_state == "deleted"`` (hidden; every other
-    field untouched). When they are assigned again it returns to its previous state. Group
-    membership is not modelled, so a group override assigns nobody here. The state to restore
+    field untouched). When they are assigned again it returns to its previous state. A group
+    override assigns the members of that group (``fake.group_members``). UNVERIFIED against
+    real Canvas: whether rows with no submission yet (``workflow_state == "unsubmitted"``) are
+    hidden like submitted ones; the fake hides them too. The state to restore
     is kept in ``fake.state("assignments")["hidden"]``, not on the submission row.
     """
     st = _store(fake)
@@ -63,6 +65,8 @@ def sync_visibility(fake: FakeCanvas, aid: int) -> None:
             assigned |= {int(u) for u in o.get("student_ids") or []}
             if o.get("course_section_id") is not None:
                 sections.add(int(o["course_section_id"]))
+            if o.get("group_id") is not None:
+                assigned |= {int(u) for u in fake.group_members.get(int(o["group_id"]), [])}
         assigned |= {
             int(e["user_id"])
             for e in fake.enrollments.values()

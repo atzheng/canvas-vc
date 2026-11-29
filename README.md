@@ -9,14 +9,9 @@ Design documents: [SPEC.md](SPEC.md) (what it does) and
 
 ## Status
 
-| command | state |
-|---|---|
-| `canvas clone`, `canvas fetch`, `canvas validate`, `canvas open` | implemented |
-| `canvas pull`, `canvas push`, `canvas status`, `canvas diff` | **not implemented yet** (being built). Described below as SPEC.md defines them. |
-
-Until `pull` and `push` land, you can clone, edit and validate, but not send
-changes back to Canvas. Do not point the tool at a real course; use a sandbox
-course (see below).
+All commands are implemented: `clone`, `fetch`, `pull`, `push`, `status`,
+`diff`, `validate`, `open` and `ui`. Do not point the tool at a real course
+until you have tried it on a sandbox course (see below).
 
 ## Install
 
@@ -85,18 +80,19 @@ $ canvas push --dry-run            # show the plan only
 $ canvas push                      # apply it (asks for confirmation)
 ```
 
-Commands, as SPEC.md defines them:
+Commands (run `canvas <command> --help` for the exact flags):
 
 | command | what it does |
 |---|---|
-| `canvas clone <url> <course_id> [dir]` | create the repo, fetch, check out `main` |
-| `canvas fetch` | download the Canvas state, serialize it, commit it to `canvas/main` (no commit if nothing changed) |
-| `canvas pull [--rebase]` | `fetch` plus `git merge canvas/main` (or rebase). *Not implemented yet.* |
-| `canvas status` | local changes not yet pushed, and whether Canvas has moved. *Not implemented yet.* |
-| `canvas diff` | the API-level plan: what `push` would do, as create/update/delete operations. *Not implemented yet.* |
-| `canvas push [--dry-run] [--yes] [--allow-dirty] [--no-delete]` | send local commits to Canvas. *Not implemented yet.* |
+| `canvas clone <url> <course_id> [dir] [--timezone TZ]` | create the repo, fetch, check out `main` |
+| `canvas fetch [-q]` | download the Canvas state, serialize it, commit it to `canvas/main` (no commit if nothing changed) |
+| `canvas pull [--rebase] [-q]` | `fetch` plus `git merge canvas/main` (or rebase). |
+| `canvas status` | local changes not yet pushed, and whether Canvas has moved. |
+| `canvas diff` | the API-level plan: what `push` would do, as create/update/delete operations. |
+| `canvas push [--dry-run] [--yes] [--allow-dirty] [--no-delete] [--confirm-grading-change] [--confirm-access-removal] [--confirm-notify] [--confirm-delete-files] [-q]` | send local commits to Canvas. |
 | `canvas validate [--fix]` | offline checks: frontmatter, references, dates, roster names; `--fix` rewrites files in canonical form |
 | `canvas open [--print] <path>` | open the object on Canvas |
+| `canvas ui [--port N] [--no-open]` | browse the course repo in a browser (read-only, offline, no token; default port 8765, 0 picks a free one) |
 
 `push` is refused unless there are no unresolved conflicts, the working tree
 is clean (or `--allow-dirty`), `canvas/main` is an ancestor of `HEAD`,
@@ -182,7 +178,7 @@ Other deletion rules:
 - **Assignment groups are never deleted.** The tool creates missing groups but
   never removes one, because Canvas deletes every assignment in a deleted
   group. Delete empty groups in the Canvas UI.
-- Changing `grading_type` or `points` needs `--confirm-grading-change <name>`.
+- Changing `grading_type` or `points` needs `--confirm-grading-change`.
   Changing a due date when a late policy is on, removing a student or section
   from an override, and changing `submission_types` are warned about in the
   plan.
@@ -214,7 +210,8 @@ files/old-term/**
 
 ```console
 $ uv sync
-$ uv run pytest                  # unit tests, no network
+$ uv run pytest                  # unit tests, no network; parallel (pytest-xdist, -n auto), about a minute
+$ uv run pytest -n 0 path/to/test.py   # serial, e.g. under a debugger
 $ uv run ruff check && uv run ruff format --check
 $ uv run pyright
 $ uv run pytest -m integration   # opt-in; needs CANVAS_SANDBOX_URL, CANVAS_SANDBOX_COURSE, CANVAS_TOKEN
