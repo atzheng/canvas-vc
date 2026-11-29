@@ -6,6 +6,7 @@ before any I/O. The path that is checked is the path that is sent.
 
 from __future__ import annotations
 
+import io
 import re
 import time
 from collections.abc import Callable
@@ -33,6 +34,24 @@ MAX_PAGES = 10_000
 MAX_REDIRECTS = 5
 _BODY_LIMIT = 500
 _SAFE = "/:@!$&'()*+,=-._~"
+
+
+class _Reader(io.BytesIO):
+    """``bytes`` as a file object that reports newly read bytes (high-water mark, so a
+    rewind for a retry does not count twice); lets httpx stream a multipart body."""
+
+    def __init__(self, data: bytes, on_chunk: Callable[[int], None]) -> None:
+        super().__init__(data)
+        self._on_chunk = on_chunk
+        self._high = 0
+
+    def read(self, size: int | None = -1) -> bytes:
+        out = super().read(size)
+        pos = self.tell()
+        if pos > self._high:
+            self._on_chunk(pos - self._high)
+            self._high = pos
+        return out
 
 
 def _split(url: str) -> SplitResult:
@@ -192,8 +211,12 @@ class CanvasClient:
         name: str,
         content: bytes,
         on_duplicate: Literal["overwrite"] = "overwrite",
+        on_chunk: Callable[[int], None] | None = None,
     ) -> dict[str, Any]:
         """Canvas 3-step upload; returns the file JSON.
+
+        ``on_chunk(n)`` (observation only) is told about each ``n`` new bytes of ``content``
+        as step 2 sends them; a retry never reports the same bytes twice.
 
         1. POST ``/courses/{c}/files`` (allowlisted, authenticated) -> ``upload_url``.
         2. POST multipart to ``upload_url`` (often another host) with NO credentials,
@@ -222,7 +245,7 @@ class CanvasClient:
             upload_url,
             auth=False,
             data={k: str(v) for k, v in params.items()},  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-            files={"file": (name, content)},
+            files={"file": (name, _Reader(content, on_chunk) if on_chunk else content)},
         )
         if resp.is_redirect or resp.status_code in (301, 302, 303, 307, 308):
             location = resp.headers.get("location")
@@ -235,8 +258,11 @@ class CanvasClient:
             raise CanvasAPIError(resp.status_code, "upload returned no file JSON")
         return result  # pyright: ignore[reportUnknownVariableType]
 
-    def download(self, url: str) -> bytes:
+    def download(self, url: str, on_chunk: Callable[[int], None] | None = None) -> bytes:
         """GET a file's content URL.
+
+        ``on_chunk(n)`` (observation only) is called with the size of each piece of the
+        final response body as it arrives; the returned bytes are the same with or without it.
 
         On the Canvas host only ``/files/<id>/download`` (this course or
         course-less) is allowed, with credentials. Any other host (signed CDN
@@ -258,7 +284,7 @@ class CanvasClient:
                     raise ForbiddenEndpoint("refusing non-https download from another host")
                 target = current
                 auth = False
-            resp = self._send("GET", target, auth=auth)
+            resp = self._send("GET", target, auth=auth, on_chunk=on_chunk)
             if resp.status_code in (301, 302, 303, 307, 308):
                 location = resp.headers.get("location")
                 if not location:
@@ -269,6 +295,33 @@ class CanvasClient:
         raise CanvasAPIError(0, "too many redirects")
 
     # ---- internals -------------------------------------------------------
+
+    def _request_chunked(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        on_chunk: Callable[[int], None],
+        kwargs: dict[str, Any],
+    ) -> httpx.Response:
+        with self._http.stream(method, url, headers=headers, **kwargs) as r:
+            if not 200 <= r.status_code < 300:
+                r.read()
+                return r
+            parts: list[bytes] = []
+            for chunk in r.iter_bytes():
+                parts.append(chunk)
+                if chunk:
+                    on_chunk(len(chunk))
+            # iter_bytes() has already decoded the body: drop the headers describing the wire form.
+            hdrs = [
+                (k, v)
+                for k, v in r.headers.multi_items()
+                if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+            ]
+            return httpx.Response(
+                r.status_code, headers=hdrs, content=b"".join(parts), request=r.request
+            )
 
     def _origin_url(self, path: str, query: str = "") -> str:
         url = f"{self.base_url}{quote(path, safe=_SAFE)}"
@@ -326,10 +379,20 @@ class CanvasClient:
             raise CanvasAPIError(resp.status_code, "unexpected redirect")
         return resp
 
-    def _send(self, method: str, url: str, *, auth: bool, **kwargs: Any) -> httpx.Response:
+    def _send(
+        self,
+        method: str,
+        url: str,
+        *,
+        auth: bool,
+        on_chunk: Callable[[int], None] | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
         """One logical request with rate-limit pauses and retry/backoff.
 
-        Returns responses with status < 400 (3xx included; callers decide).
+        Returns responses with status < 400 (3xx included; callers decide). With
+        ``on_chunk`` the body of a 2xx response is read in pieces and each piece's size
+        reported; the request and the returned content are unchanged.
         """
         if any(_has_method_override(kwargs.get(k)) for k in ("data", "json", "params")):
             raise ForbiddenEndpoint("refusing _method override in request payload")
@@ -340,7 +403,10 @@ class CanvasClient:
         for attempt in range(MAX_RETRIES + 1):
             delay = BACKOFF_BASE * 2**attempt
             try:
-                resp = self._http.request(method, url, headers=headers, **kwargs)
+                if on_chunk is None:
+                    resp = self._http.request(method, url, headers=headers, **kwargs)
+                else:
+                    resp = self._request_chunked(method, url, headers, on_chunk, kwargs)
             except httpx.HTTPError as exc:
                 # Not chained: the exception text must never carry request headers.
                 if idempotent and attempt < MAX_RETRIES:

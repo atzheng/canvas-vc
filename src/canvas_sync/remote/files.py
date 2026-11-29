@@ -241,6 +241,14 @@ def _match_previous(
     return matched
 
 
+def _size(data: dict[str, Any]) -> int:
+    """Canvas's ``size`` as a non-negative int; 0 when missing or malformed (display only)."""
+    try:
+        return max(int(data.get("size") or 0), 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def read_files_meta(
     client: CanvasClient, ctx: FetchContext, *, progress: Progress | None = None
 ) -> FilesMeta:
@@ -252,7 +260,7 @@ def read_files_meta(
     progress.phase("files")
     remote, ignored_ids = _list_remote(client, ctx)
     progress.phase("files", len(remote))
-    total_bytes = sum(int(r.data.get("size") or 0) for r in remote)
+    total_bytes = sum(_size(r.data) for r in remote)
     done_bytes = 0
     matched = _match_previous(client, remote, prev_meta.files)
     index_file = _index_path(ctx)
@@ -268,6 +276,7 @@ def read_files_meta(
         prev = matched.get(r.path)
         cached = index.get(str(fid), {})
         sha = ""
+        got = 0
         if (
             prev is not None
             and prev.sha256
@@ -279,10 +288,17 @@ def read_files_meta(
             sha = prev.sha256
         else:
             url = r.data.get("url") or f"{client.base_url}/files/{fid}/download"
-            sha = ctx.blob_store.put(client.download(str(url)))
+            base = done_bytes
+
+            def on_chunk(n: int, _base: int = base) -> None:
+                nonlocal got
+                got += n
+                progress.bytes(_base + got, max(total_bytes, _base + got))
+
+            sha = ctx.blob_store.put(client.download(str(url), on_chunk=on_chunk))
         new_index[str(fid)] = {**stamp, "sha256": sha}
-        done_bytes += int(r.data.get("size") or 0)
-        progress.bytes(done_bytes, total_bytes)
+        done_bytes += max(_size(r.data), got)  # never below what was already shown
+        progress.bytes(done_bytes, max(total_bytes, done_bytes))
         progress.advance(label=r.path)
         overrides = fold_settings(_remote_settings(r.data, ctx), base_meta.rule_settings(r.path))
         files[r.path] = FileEntry(
@@ -435,7 +451,17 @@ def _upload(client: CanvasClient, ctx: ApplyContext, entry: FileEntry) -> dict[s
     tree = _tree_path(entry)
     name = _basename(entry)
     data = _content(ctx, entry)
-    result = client.upload_file(_upload_folder(ctx, entry), name, data, on_duplicate="overwrite")
+    base = ctx.upload_done
+    sent = 0
+
+    def on_chunk(n: int) -> None:
+        nonlocal sent
+        sent += n
+        safe(ctx.progress).bytes(base + sent, max(ctx.upload_total, base + sent))
+
+    result = client.upload_file(
+        _upload_folder(ctx, entry), name, data, on_duplicate="overwrite", on_chunk=on_chunk
+    )
     fid = result.get("id")
     if not isinstance(fid, int) or isinstance(fid, bool):
         raise CanvasAPIError(0, f"{tree}: upload returned no file id")

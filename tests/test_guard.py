@@ -381,6 +381,65 @@ def test_kept_student_override_is_not_removal(fake: FakeCanvas) -> None:
     make_guard(fake).assert_allowed(move, set())
 
 
+# ---- the Student View test student as a kept override target --------------------------
+
+
+def _test_student_move(fake: FakeCanvas, *, extra_test_student: bool = False) -> Operation:
+    """A date change on a test-student override whose user has submitted."""
+    a = gf.add_assignment(fake)
+    fake.add_user("Test Student", role="StudentViewEnrollment")
+    tid = next(iter(fake.users))
+    if extra_test_student:
+        fake.add_user("Test Two", role="StudentViewEnrollment")
+    submit(fake, a["id"], tid)
+    gf.add_override(fake, a["id"], student_ids=[tid])
+    before = Override(students=["test-student"])
+    kept = Override(students=["test-student"], due=DUE)
+    return op(
+        Action.UPDATE,
+        asg(a["id"], overrides=[before]),
+        asg(a["id"], overrides=[kept]),
+        {"overrides": ([before], [kept])},
+    )
+
+
+def test_kept_test_student_override_is_not_removal(fake: FakeCanvas) -> None:
+    make_guard(fake).assert_allowed(_test_student_move(fake), set())
+
+
+def test_two_test_students_leave_the_ref_unresolved_and_block(fake: FakeCanvas) -> None:
+    move = _test_student_move(fake, extra_test_student=True)
+    with pytest.raises(GuardBlocked, match="--confirm-access-removal"):
+        make_guard(fake).assert_allowed(move, set())
+
+
+def test_real_student_with_the_reserved_login_does_not_stand_in_for_the_test_student(
+    fake: FakeCanvas,
+) -> None:
+    a = gf.add_assignment(fake)
+    fake.add_user("Real Person", login_id="test-student")
+    real = next(iter(fake.users))
+    submit(fake, a["id"], real)
+    gf.add_override(fake, a["id"], student_ids=[real])
+    before = Override(students=["test-student"])
+    kept = Override(students=["test-student"], due=DUE)
+    move = op(
+        Action.UPDATE,
+        asg(a["id"], overrides=[before]),
+        asg(a["id"], overrides=[kept]),
+        {"overrides": ([before], [kept])},
+    )
+    with pytest.raises(GuardBlocked, match="--confirm-access-removal"):
+        make_guard(fake).assert_allowed(move, set())
+
+
+def test_unreadable_test_student_lookup_refuses(fake: FakeCanvas) -> None:
+    move = _test_student_move(fake)
+    fake.fail(500, method="GET", path=r"/courses/101/users", times=None)
+    with pytest.raises(GuardBlocked, match="cannot verify"):
+        make_guard(fake).assert_allowed(move, set())
+
+
 def test_removing_section_override_with_submitter_needs_confirmation(fake: FakeCanvas) -> None:
     a = gf.add_assignment(fake)
     sec = fake.add_section("BA2")

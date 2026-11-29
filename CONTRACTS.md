@@ -89,9 +89,12 @@ def rich_progress(quiet: bool = False) -> ContextManager[Progress] # RichProgres
 Reporting only: a producer never changes requests, order or results because of it.
 `fetch_course` / `files.read_files_meta` take `progress=`; phases in order: `roster`,
 `files` (total = files listed; `bytes` totals the listed sizes, advanced per file whether
-downloaded or cached), `pages`, `assignments`, `announcements` (total = objects in the
-id/path map), `modules`. `fetch` and `pull` take `--quiet`. Push passes the same
-object to `apply()` and the post-push fetch.
+downloaded or cached, and per chunk while a file downloads; a file larger than Canvas
+listed advances by what was received, so the count never decreases), `pages`,
+`assignments`, `announcements` (total = objects in the id/path map), `modules`. `fetch` and `pull` take `--quiet`. Push passes the same
+object to `apply()` and the post-push fetch. A phase may be announced twice with the same
+name (`phase("files")`, then `phase("files", N)` once the total is known); a renderer treats the
+second call as replacing the first.
 
 ## 2. Repository a user edits (the "course tree")
 
@@ -259,7 +262,7 @@ Per-type fields (frontmatter key = field name unless noted; all dates `LocalDT |
   - A fetch with no local edits yields **zero operations**. Editing another item or module field must not touch an unmanaged item or any setting; writers send only managed fields (never a module PUT body that replaces `prerequisites`).
   - **Warn, one line, with path**, and otherwise ignore, when a local file (a) changes `prerequisites`, `require_sequential_progress` or `completion_requirements`, (b) changes `title`, `indent`, `new_tab` or `published` of an unmanaged item, (c) reorders an unmanaged item, (d) deletes an unmanaged entry, or (e) adds an unknown unmanaged item. Format: `modules.yaml: <module>: prerequisites are read-only, local change ignored`. Deleting an `unmanaged` entry is never a deletion request.
   Details: `page`/`assignment` are local paths without type folder or extension, `file` is relative to `files/` (no leading `/`, no `..`); `url` must be http(s). `canvas_id` of modules and items is `int | None`; **always write it once known**, because `dump_tree` keys same-named modules positionally (`modules.yaml#<name>#2`), so renaming or reordering one of two same-named modules re-keys the other and plan/differ must match by `canvas_id` first. Module overrides use a local `ModuleOverride` (`section | group | students`, `title`, `unlock`; canonical order as for `Override`), which may be unified with `Override` later. `modules.yaml` is written only when there are modules; module and item order is exactly list order. Models raise pydantic `ValidationError` on construction (item with zero or several types, bad ref shape); `load` converts it to `errors.ValidationError` with `modules.yaml: [i].items[j]...` in the message. Duplicate `canvas_id`s within `modules.yaml` are rejected.
-- `Roster` (`model/roster.py`): `sections: list[str], groups_category: str | None`. `RosterCache` (untracked): `students: dict[ref, canvas_user_id]`, `sections: dict[name, id]`, `groups: dict[name, id]`; `ref_for(user_id) -> str | None` is the inverse lookup for students.
+- `Roster` (`model/roster.py`): `sections: list[str], groups_category: str | None`. `RosterCache` (untracked): `students: dict[ref, canvas_user_id]`, `sections: dict[name, id]`, `groups: dict[name, id]`; `ref_for(user_id) -> str | None` is the inverse lookup for students. The Student View test student is cached as the reserved ref `test-student` (`TEST_STUDENT_REF`) in every `student_ref` mode.
 
 ```python
 # model/course.py
@@ -425,9 +428,16 @@ class CanvasClient:
     def put(self, path: str, data=None, json=None) -> Any
     def delete(self, path: str, params=None) -> Any
     def upload_file(self, folder_path: str, name: str, content: bytes,
-                    on_duplicate: Literal["overwrite"] = "overwrite") -> dict   # 3-step upload
-    def download(self, url: str) -> bytes
+                    on_duplicate: Literal["overwrite"] = "overwrite",
+                    on_chunk: Callable[[int], None] | None = None) -> dict   # 3-step upload
+    def download(self, url: str, on_chunk: Callable[[int], None] | None = None) -> bytes
 ```
+
+`on_chunk(n)` is observation only (progress): it gets the size of each new piece of the
+download body, or of the upload content as step 2 sends it. Upload never re-reports bytes on a
+retry; a download attempt that fails mid-body and is retried has already reported its chunks, so
+the display may run ahead (display only).
+Requests, bodies and results are identical with and without it.
 
 - Every call checks `(method, path)` against `remote/allowlist.py` before any
   network I/O, and raises `ForbiddenEndpoint` if it isn't listed. `mode="read"`
@@ -550,7 +560,7 @@ class ApplyContext:
 `remote/roster.py`: `read(client, ctx, *, aliases: Mapping[str, str] | None = None) -> RosterCache`
 (not `Roster`: `Roster` comes from the tracked `roster.yaml`). Refs follow `student_ref`
 (`login_id`, `sis:<id>`, or alias via `aliases`, alias -> login, from the untracked
-`roster-aliases.yaml`; `load_aliases(root)`). Active students only; users without a usable
+`roster-aliases.yaml`; `load_aliases(root)`). Active students only, plus the Student View test student (second `GET /users?enrollment_type[]=student_view`) under the reserved ref `test-student` in every mode (it has no login/SIS id); a real student whose ref is `test-student` raises `ValidationError` (ambiguous ref), and several test students are left out with a warning. `SubmissionGuard` resolves `test-student` the same way when counting students kept by an override. Users without a usable
 ref are skipped; duplicate refs or section names raise `ValidationError` (never naming a student). Alias lookup matches logins case-insensitively; an alias matching no student gets a one-line stderr warning (alias name only). Groups are limited to `ctx.previous.roster.groups_category` when known (a missing category warns and gives no groups); otherwise all groups, where names used in several categories are left out with a warning instead of failing. Warnings are one line each, printed with `rich` on stderr. `read` does no
 file I/O; `fetch_course` calls `write_cache(root, cache)` / `load_cache(root)`
 (`.canvas/roster-cache.json`).
@@ -669,7 +679,7 @@ def apply(plan: Plan, client: CanvasClient, ctx: ApplyContext, *, confirmed: set
 `apply` reports progress only: `progress.phase(phase, len(plan.ops))`, then per operation
 `advance(0, label="[i/N] <action> <path>")` before and `advance(1, label=same)` after it (the
 pre-flight pass is silent). It never changes requests, order or stop-at-first-failure. `files._upload`
-calls `progress.bytes(upload_done, upload_total)` after each upload (whole-file granularity).
+calls `progress.bytes(upload_done, upload_total)` after each upload (and per chunk while the file is sent).
 Push passes one renderer to the first `apply`, the second pass (`phase="relinking"`) and the post-push
 fetch; `canvas push` takes `--quiet`.
 

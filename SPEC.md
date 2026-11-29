@@ -321,6 +321,10 @@ names or numbers. So:
 - `canvas fetch` downloads the roster into `.canvas/roster-cache.json`
   (gitignored). Snapshots write students by their login/SIS ID, never by
   Canvas internal user ID or name.
+- The Student View test student (which has no login or SIS ID) is always in the
+  cache under the reserved ref `test-student`, whatever `student_ref` is, so an
+  override on it round-trips instead of becoming `unknown:<id>`. A real student
+  whose ref is `test-student` makes `fetch` fail.
 - `validate` fails if an override names a student, section or group that
   isn't in the roster.
 - If even login IDs are too sensitive for the remote, set

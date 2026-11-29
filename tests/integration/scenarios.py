@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from canvas_sync.errors import GuardBlocked
+from canvas_sync.model.roster import TEST_STUDENT_REF
 from tests.integration.sandbox import ALL_FLAGS, Harness, Refused
 
 GRADING = {"--confirm-grading-change"}
@@ -156,7 +157,7 @@ def body_and_title_edit(h: Harness) -> str:
 
 
 def _student_ref(h: Harness) -> str:
-    return f"unknown:{h.student_id}"
+    return TEST_STUDENT_REF
 
 
 def _access_on(h: Harness) -> None:
