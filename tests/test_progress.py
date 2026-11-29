@@ -193,3 +193,54 @@ def test_upload_reports_bytes_and_sends_same_request(tmp_path: Path) -> None:
         results.append((res["size"], log(fake)[mark:]))
     assert results[0] == results[1]
     assert sum(sent) == 200_000 and len(sent) > 1
+
+
+def test_progress_never_goes_backwards_when_listed_size_is_small(tmp_path: Path) -> None:
+    fake = make_fake()
+    for f in fake.files.values():
+        f["size"] = 1  # Canvas lists less than the real content
+    root = fresh_repo(fake, tmp_path, "s")
+    rec = Recording()
+    run_fetch(root, fake.client("read"), load_config(root), rec)
+    seen = [e[1] for e in rec.events if e[0] == "bytes"]
+    assert seen == sorted(seen)  # type: ignore[type-var]
+
+
+def test_upload_step2_stays_content_length_and_same_body() -> None:
+    import re
+
+    import httpx
+
+    from canvas_sync.remote.http import CanvasClient
+
+    content = b"z" * 150_000
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "canvas.test":
+            return httpx.Response(
+                200,
+                json={"upload_url": "https://up.example.com/u", "upload_params": {"k": "v"}},
+            )
+        request.read()
+        captured.append(request)
+        return httpx.Response(201, json={"id": 1})
+
+    def run(cb: object) -> httpx.Request:
+        c = CanvasClient(
+            "https://canvas.test", "t", course_id=101, mode="write",
+            transport=httpx.MockTransport(handler), sleep=lambda s: None,
+        )  # fmt: skip
+        c.upload_file("course files", "u.bin", content, on_chunk=cb)  # type: ignore[arg-type]
+        return captured[-1]
+
+    def body(req: httpx.Request) -> bytes:
+        m = re.search(r"boundary=([0-9a-f]+)", req.headers["content-type"])
+        assert m
+        return req.content.replace(m.group(1).encode(), b"BOUNDARY")
+
+    plain, chunked = run(None), run(lambda n: None)
+    assert "transfer-encoding" not in chunked.headers
+    assert chunked.headers["content-length"] == str(len(chunked.content))
+    assert chunked.headers["content-length"] == plain.headers["content-length"]
+    assert body(chunked) == body(plain)

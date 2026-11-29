@@ -89,8 +89,9 @@ def rich_progress(quiet: bool = False) -> ContextManager[Progress] # RichProgres
 Reporting only: a producer never changes requests, order or results because of it.
 `fetch_course` / `files.read_files_meta` take `progress=`; phases in order: `roster`,
 `files` (total = files listed; `bytes` totals the listed sizes, advanced per file whether
-downloaded or cached, and per chunk while a file downloads), `pages`, `assignments`, `announcements` (total = objects in the
-id/path map), `modules`. `fetch` and `pull` take `--quiet`. Push passes the same
+downloaded or cached, and per chunk while a file downloads; a file larger than Canvas
+listed advances by what was received, so the count never decreases), `pages`,
+`assignments`, `announcements` (total = objects in the id/path map), `modules`. `fetch` and `pull` take `--quiet`. Push passes the same
 object to `apply()` and the post-push fetch. A phase may be announced twice with the same
 name (`phase("files")`, then `phase("files", N)` once the total is known); a renderer treats the
 second call as replacing the first.
@@ -433,7 +434,9 @@ class CanvasClient:
 ```
 
 `on_chunk(n)` is observation only (progress): it gets the size of each new piece of the
-download body, or of the upload content as step 2 sends it (a retry never re-reports bytes).
+download body, or of the upload content as step 2 sends it. Upload never re-reports bytes on a
+retry; a download attempt that fails mid-body and is retried has already reported its chunks, so
+the display may run ahead (display only).
 Requests, bodies and results are identical with and without it.
 
 - Every call checks `(method, path)` against `remote/allowlist.py` before any

@@ -276,6 +276,7 @@ def read_files_meta(
         prev = matched.get(r.path)
         cached = index.get(str(fid), {})
         sha = ""
+        got = 0
         if (
             prev is not None
             and prev.sha256
@@ -294,10 +295,9 @@ def read_files_meta(
                 got += n
                 progress.bytes(_base + got, max(total_bytes, _base + got))
 
-            got = 0
             sha = ctx.blob_store.put(client.download(str(url), on_chunk=on_chunk))
         new_index[str(fid)] = {**stamp, "sha256": sha}
-        done_bytes += _size(r.data)
+        done_bytes += max(_size(r.data), got)  # never below what was already shown
         progress.bytes(done_bytes, max(total_bytes, done_bytes))
         progress.advance(label=r.path)
         overrides = fold_settings(_remote_settings(r.data, ctx), base_meta.rule_settings(r.path))
