@@ -88,3 +88,51 @@ def test_log_leaves_repo_untouched(tmp_path: Path) -> None:
     before = (git(root, "status", "--porcelain"), git(root, "for-each-ref"))
     html(root)
     assert (git(root, "status", "--porcelain"), git(root, "for-each-ref")) == before
+
+
+ODD_PATHS = ['pages/q"uote.md', "pages/back\\slash.md", "pages/new\nline.md", "pages/café.md"]
+
+
+def test_log_commits_odd_paths_raw(tmp_path: Path) -> None:
+    files = {**REMOTE, **dict.fromkeys(ODD_PATHS, "x\n")}
+    root = make_repo(tmp_path, files, remote_files=REMOTE)
+    remote = gitops.ref_commit(root)
+    assert remote
+    log = gitops.log_commits(root, "HEAD", exclude=remote)
+    assert len(log) == 1 and log[0].subject == "initial"
+    assert set(ODD_PATHS) <= set(log[0].paths)
+    # a second commit and a path-less (empty) commit parse too
+    git(root, "commit", "--allow-empty", "-m", "empty")
+    (root / "course.yaml").write_text(COURSE_YAML + "# c\n")
+    git(root, "commit", "-am", "edit")
+    log = gitops.log_commits(root, "HEAD", exclude=remote)
+    assert [(c.subject, c.paths) for c in log] == [
+        ("edit", ("course.yaml",)),
+        ("empty", ()),
+        ("initial", log[2].paths),
+    ]
+    assert set(ODD_PATHS) <= set(log[2].paths)
+
+
+def test_changes_view_shows_odd_paths_escaped(tmp_path: Path) -> None:
+    files = {**REMOTE, **dict.fromkeys(ODD_PATHS, "x\n")}
+    out = html(make_repo(tmp_path, files, remote_files=REMOTE))
+    assert "pages/q&quot;uote.md" in out or "pages/q&#34;uote.md" in out
+    assert "back\\slash.md" in out and "café.md" in out and "new\nline.md" in out
+
+
+def test_log_commits_missing_rev_raises(tmp_path: Path) -> None:
+    root = make_repo(tmp_path, HEAD, remote_files=REMOTE)
+    with pytest.raises(gitops.GitError):
+        gitops.log_commits(root, "no-such-rev")
+
+
+def test_module_op_link_encodes_fragment() -> None:
+    from canvas_sync.model.base import Kind, ObjectKey
+    from canvas_sync.plan.core import Action, Operation
+    from canvas_sync.ui.views.changes import _op_row
+
+    op = Operation(ObjectKey(Kind.MODULE, "modules.yaml#Week 1"), Action.UPDATE, None, None, {})
+    row = _op_row(op)
+    assert 'href="/o/modules.yaml%23Week%201"' in row[3]
+    assert "modules.yaml#Week 1" in row[3]
