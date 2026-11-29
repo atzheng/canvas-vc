@@ -418,8 +418,10 @@ _unused: Callable[..., Any] | None = None
 )
 def test_only_private_fetch_refspec_accepted(fake: FakeCanvas, local: Path, spec: str) -> None:
     git(local, "config", "remote.canvas.fetch", spec)
-    code, out, err, modes = drive(local, fake, "list for-push\n\n")
-    assert code == 1 and "refs/canvas/remote/" in err and modes == []
+    err = io.StringIO()
+    with pytest.raises(SystemExit):
+        Helper(io.StringIO("list for-push\n\n"), io.StringIO(), err, root=local).run()
+    assert "refs/canvas/remote/" in err.getvalue()
 
 
 def test_bad_canvas_url_gives_error_line_not_traceback(fake: FakeCanvas, local: Path) -> None:

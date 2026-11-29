@@ -108,7 +108,7 @@ class Helper:
             if not dst.startswith("refs/canvas/remote/") or ".." in dst:
                 raise CanvasSyncError(
                     f"remote {self.remote!r}: fetch refspec {spec!r} must map into "
-                    f"refs/canvas/remote/ (git would otherwise overwrite {gitops.REMOTE_REF}); run: "
+                    f"refs/canvas/remote/ (else git may overwrite {gitops.REMOTE_REF}); run: "
                     f"git config remote.{self.remote}.fetch '{TRACKING_FETCH_REFSPEC}'"
                 )
 
