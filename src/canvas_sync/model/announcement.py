@@ -32,7 +32,12 @@ def _parse(text: str, source: str, cfg: CourseConfig) -> Announcement:
             raise ValidationError(f"{source}: unknown frontmatter key {key!r}")
     meta = {k: v for k, v in meta.items() if v is not None}
     if "post_at" in meta:
-        meta["post_at"] = parse_local(meta["post_at"], cfg.tz, cfg.defaults.unlock_time)
+        try:
+            meta["post_at"] = parse_local(
+                meta["post_at"], cfg.tz, cfg.defaults.unlock_time, cfg.term
+            )
+        except ValidationError as e:
+            raise ValidationError(f"{source}: post_at: {e}") from None
     cid = meta.get("canvas_id")
     if isinstance(cid, str):
         if not cid.strip().isdigit():

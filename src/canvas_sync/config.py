@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import time
+from datetime import date, time
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, available_timezones
@@ -13,6 +13,7 @@ from pydantic import ValidationError as PydanticValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from canvas_sync.dates import Term
 from canvas_sync.errors import ConfigError
 
 
@@ -40,6 +41,8 @@ class CourseConfig(BaseModel):
     token_env: str = "CANVAS_TOKEN"
     student_ref: Literal["login_id", "sis", "alias"] = "login_id"
     files_root: str = "/"  # Canvas folder that files/ maps to
+    term_start: date | None = None  # week 1 is the week containing this date
+    term_breaks: list[date] = []  # a date inside each break week (not counted in week numbers)
     defaults: Defaults = Defaults()
 
     @field_validator("timezone")
@@ -49,6 +52,13 @@ class CourseConfig(BaseModel):
         if v not in available_timezones():
             raise ValueError(f"unknown IANA timezone {v!r}")
         return v
+
+    @property
+    def term(self) -> Term | None:
+        """Calendar for ``week N <day>`` dates; None without ``term_start``."""
+        if self.term_start is None:
+            return None
+        return Term(self.term_start, tuple(self.term_breaks))
 
     @property
     def tz(self) -> ZoneInfo:

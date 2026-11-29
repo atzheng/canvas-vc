@@ -216,6 +216,7 @@ def _context(
         roster=roster.load_cache(root) if (root / roster.CACHE_PATH).exists() else RosterCache(),
         ignore=ignore,
         blob_store=BlobStore(root),
+        relative_from=(previous,) if previous is not None else (),
     )
 
 

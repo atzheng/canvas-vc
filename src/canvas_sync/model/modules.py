@@ -267,7 +267,7 @@ def _date(value: object, cfg: CourseConfig, where: str) -> LocalDT | None:
     if value is None:
         return None
     try:
-        return parse_local(cast("str", value), cfg.tz, cfg.defaults.unlock_time)
+        return parse_local(cast("str", value), cfg.tz, cfg.defaults.unlock_time, cfg.term)
     except ValidationError as e:
         raise ValidationError(f"{FILENAME}: {where}: {e}") from None
 

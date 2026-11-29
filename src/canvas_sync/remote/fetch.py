@@ -15,6 +15,7 @@ from pathlib import Path
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course
 from canvas_sync.model.files import FilesMeta
+from canvas_sync.model.relative import keep_relative
 from canvas_sync.model.roster import Roster, RosterCache
 from canvas_sync.progress import Progress, safe
 from canvas_sync.remote import announcements, assignments, files, modules, pages, roster
@@ -98,10 +99,11 @@ def fetch_course(
     module_list = modules.read(client, ctx, paths=refs)
 
     tracked = ctx.previous.roster if ctx.previous is not None else _initial_roster(client, cache)
-    return Course(
+    course = Course(
         config=ctx.config,
         objects=dict(sorted(objects.items())),
         files_meta=meta,
         modules=module_list,
         roster=tracked,
     )
+    return keep_relative(course, ctx.relative_from)

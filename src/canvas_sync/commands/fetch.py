@@ -76,6 +76,18 @@ def committed_inputs(root: Path, config: CourseConfig) -> tuple[CourseConfig, Ig
     return config, committed_ignore(root, head)
 
 
+def _head_course(root: Path) -> Course | None:
+    """HEAD as a Course, or None without HEAD or when it does not load (fetch must still
+    work; relative dates are then simply not kept)."""
+    head = gitops.head_commit(root)
+    if head is None:
+        return None
+    try:
+        return gitops.load_course_at(root, head)
+    except (CanvasSyncError, PydanticValidationError):
+        return None
+
+
 def run_fetch(
     root: Path, client: CanvasClient, config: CourseConfig, progress: Progress | None = None
 ) -> FetchResult:
@@ -98,6 +110,8 @@ def run_fetch(
         roster=roster.load_cache(root) if (root / roster.CACHE_PATH).exists() else RosterCache(),
         ignore=ignore,
         blob_store=BlobStore(root),
+        # HEAD's relative dates win; canvas/main's apply where HEAD has no value
+        relative_from=tuple(c for c in (_head_course(root), previous) if c is not None),
     )
     course = fetch_course(client, ctx, root=root, progress=progress)
     live = {k.path for k in course.objects}

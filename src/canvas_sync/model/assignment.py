@@ -99,7 +99,9 @@ def _build(meta: dict[str, Any], body: str, cfg: CourseConfig, path: str) -> Ass
     for key in ov.DATE_KEYS:
         if meta.get(key) is not None:
             try:
-                meta[key] = parse_local(meta[key], cfg.tz, unlock_t if key == "unlock" else due_t)
+                meta[key] = parse_local(
+                    meta[key], cfg.tz, unlock_t if key == "unlock" else due_t, cfg.term
+                )
             except ValidationError as e:
                 raise ValidationError(f"{path}: {key}: {e}") from None
     raw_overrides = meta.get("overrides")
@@ -113,7 +115,7 @@ def _build(meta: dict[str, Any], body: str, cfg: CourseConfig, path: str) -> Ass
             try:
                 parsed.append(
                     ov.parse_override_dates(
-                        cast("dict[str, Any]", item), cfg.tz, unlock_t, due_t, i
+                        cast("dict[str, Any]", item), cfg.tz, unlock_t, due_t, i, cfg.term
                     )
                 )
             except ValidationError as e:

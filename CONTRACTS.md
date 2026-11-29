@@ -132,7 +132,11 @@ class CourseConfig(BaseModel):
     token_env: str = "CANVAS_TOKEN"
     student_ref: Literal["login_id", "sis", "alias"] = "login_id"
     files_root: str = "/"               # Canvas folder that files/ maps to
+    term_start: date | None = None      # week 1 = the Mon-Sun week containing it
+    term_breaks: list[date] = []        # a date inside each break week (weeks not counted)
     defaults: Defaults = Defaults()
+    @property
+    def term(self) -> Term | None       # None without term_start
 
 def load_config(root: Path) -> CourseConfig
 def get_token(cfg: CourseConfig) -> str   # raises ConfigError if the env var is unset
@@ -142,11 +146,14 @@ def get_token(cfg: CourseConfig) -> str   # raises ConfigError if the env var is
 # dates.py
 LocalDT = datetime        # always timezone-aware, in the course zone, microseconds = 0
 
-def parse_local(value: str | date | datetime, tz: ZoneInfo, default_time: time) -> LocalDT
-    # accepts "YYYY-MM-DD", "YYYY-MM-DD HH:MM", "YYYY-MM-DD HH:MM:SS", date, datetime;
-    # any other type raises ValidationError
+def parse_local(value: str | date | datetime, tz: ZoneInfo, default_time: time,
+                term: Term | None = None) -> LocalDT
+    # accepts "YYYY-MM-DD", "YYYY-MM-DD HH:MM", "YYYY-MM-DD HH:MM:SS", date, datetime,
+    # and "week N <mon..sun> [HH:MM[:SS]]" (case-insensitive; needs ``term``);
+    # any other type raises ValidationError. Callers pass ``cfg.term``.
 def format_local(dt: LocalDT) -> str
-    # "YYYY-MM-DD HH:MM" when seconds == 0, else "YYYY-MM-DD HH:MM:SS" (deterministic)
+    # "YYYY-MM-DD HH:MM" when seconds == 0, else "YYYY-MM-DD HH:MM:SS" (deterministic);
+    # a RelativeDT is written as its relative text ("week 3 fri 23:59")
 def to_canvas(dt: LocalDT | None) -> str | None    # UTC ISO 8601 "...Z"
 def from_canvas(s: str | None, tz: ZoneInfo) -> LocalDT | None
 def is_ambiguous_local(dt: LocalDT) -> bool   # wall time occurs twice (fall-back hour)
@@ -158,6 +165,21 @@ is meant. `parse_local` always picks the first (fold=0), so a fetched
 second-occurrence time (09:30Z) re-parses as 08:30Z. The format is unchanged;
 `is_ambiguous_local` lets fetch/validate warn. Compare round trips via
 `to_canvas` strings, since datetime `==` ignores fold.
+
+**Relative dates.** `Term(start, breaks).monday_of(week)` gives the Monday of week N: week 1 is
+the Monday-Sunday week containing `start`; each week containing a break date is skipped. A
+relative string parses to `RelativeDT`, a `datetime` subclass (aware, course zone) whose
+`.relative` holds the original text. It compares, hashes and converts like the instant, so
+plan/diff see "no change" when it equals Canvas. Unknown day, week < 1, bad time, malformed
+text and a missing `term_start` raise `ValidationError`; the type's loader prefixes the file
+path (and override/entry position). Dates are resolved at load, so `Course` holds instants.
+`model/relative.py: keep_relative(course, refs)` is applied at the end of `fetch_course` with
+`FetchContext.relative_from` (run_fetch: HEAD's course, then the previous canvas/main; push's
+refetch and the staleness check: the expected/base course). For each datetime field (found by
+object, matched by canvas id else tree path, plus field path) the first reference with a value
+decides: if it is relative and resolves to the fetched instant its `RelativeDT` is used, else
+the fetched absolute value stays. A fetch with no relative references returns the course
+unchanged. `dates.parse_local` is the only place that knows the syntax.
 
 Which default time to use: `due` uses `defaults.assignment.due_time`.
 `unlock`, `publish_at` and `post_at` use `defaults.unlock_time`. `lock` uses
@@ -310,7 +332,7 @@ give an absent field a non-None default taken from `course.yaml`; course
 defaults only supply the time part when a date-only value is parsed (and are
 resolved by the code that consumes the model, not at load). `None` values in a
 mapping are omitted. Datetimes must be zone-aware and are written with
-`format_local`. Strings are quoted whenever a plain scalar could be read back
+`format_local` (relative dates keep their relative text; see section 3). Strings are quoted whenever a plain scalar could be read back
 as anything else (YAML 1.1 and 1.2 booleans, nulls, numbers, dates, sexagesimal
 `12:30`), contain `: `, `#`, control or non-printable characters, or have
 leading/trailing spaces. Floats that are whole numbers are written as ints.
