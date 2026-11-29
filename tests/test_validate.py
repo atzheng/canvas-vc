@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -294,9 +296,6 @@ def test_push_check_validation_prints_warnings(tmp_path: Path) -> None:
     root = tree(tmp_path, {"assignments/hw.md": HW.format(ov=ov)})
     (root / ".canvas").mkdir()
     (root / ".canvas" / "roster-cache.json").write_text(CACHE.model_dump_json(), encoding="utf-8")
-    import os
-    import subprocess
-
     env = {
         **os.environ,
         "GIT_AUTHOR_NAME": "t",

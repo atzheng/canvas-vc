@@ -478,3 +478,52 @@ def test_read_file_at(repo: Path) -> None:
     c = commit_file(repo, "d/f.txt", "hi")
     assert gitops.read_file_at(repo, c, "d/f.txt") == b"hi"
     assert gitops.read_file_at(repo, c, "nope") is None
+
+
+def _hostile_commit(repo: Path, entries: list[tuple[str, str]]) -> str:
+    """A commit whose root tree holds blob ``entries`` (name, text), built with mktree."""
+    lines = []
+    for name, text in entries:
+        sha = run_input(repo, text, "hash-object", "-w", "--stdin")
+        lines.append(f"100644 blob {sha}\t{name}\n")
+    tree = run_input(repo, "".join(lines), "mktree")
+    return run(repo, "commit-tree", tree, "-m", "hostile")
+
+
+def run_input(root: Path, text: str, *args: str) -> str:
+    p = subprocess.run(["git", "-C", str(root), *args], input=text, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    return p.stdout.strip()
+
+
+def test_export_for_validation_placeholders_and_meta(repo: Path, tmp_path: Path) -> None:
+    commit_file(repo, "course.yaml", "a: 1\n")
+    commit_file(repo, "files/_meta.yaml", "files: {}\n")
+    head = commit_file(repo, "files/docs/a.pdf", "BIG")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    gitops.export_for_validation(repo, head, dest)
+    assert (dest / "course.yaml").read_text() == "a: 1\n"
+    assert (dest / "files/_meta.yaml").read_text() == "files: {}\n"
+    assert (dest / "files/docs/a.pdf").read_bytes() == b""
+
+
+@pytest.mark.parametrize("name", ["..", "."])
+def test_export_for_validation_refuses_traversal(repo: Path, tmp_path: Path, name: str) -> None:
+    from canvas_sync.errors import CanvasSyncError
+
+    commit = _hostile_commit(repo, [("ok.txt", "x"), (name, "evil")])
+    dest = tmp_path / "work" / "out"
+    dest.mkdir(parents=True)
+    with pytest.raises(CanvasSyncError, match="unsafe path"):
+        gitops.export_for_validation(repo, commit, dest)
+    assert list(dest.iterdir()) == []  # nothing written, even the safe entry
+    assert not (tmp_path / "work" / "evil.txt").exists()
+
+
+def test_export_target_refuses_nested_and_absolute(tmp_path: Path) -> None:
+    from canvas_sync.errors import CanvasSyncError
+
+    for bad in ("../evil.txt", "files/../evil.txt", "/abs.txt", "a//b", "./a"):
+        with pytest.raises(CanvasSyncError, match="unsafe path"):
+            gitops._export_target(tmp_path, bad)  # pyright: ignore[reportPrivateUsage]
