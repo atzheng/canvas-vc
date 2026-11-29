@@ -19,6 +19,7 @@ from canvas_sync.config import CourseConfig
 from canvas_sync.errors import CanvasAPIError, GuardBlocked
 from canvas_sync.model.base import Kind
 from canvas_sync.model.overrides import Override
+from canvas_sync.model.roster import TEST_STUDENT_REF
 from canvas_sync.plan.core import Action, Operation, Risk, RiskKind
 from canvas_sync.remote.http import CanvasClient
 
@@ -345,6 +346,15 @@ class SubmissionGuard:
         """Resolve kept student refs to ids (login_id or sis); aliases are unresolvable."""
         by_id = {n for n in (_unknown_id(r) for r in refs) if n is not None}
         refs = {r for r in refs if _unknown_id(r) is None}
+        if TEST_STUDENT_REF in refs:  # the Student View test student, whatever student_ref is
+            refs.discard(TEST_STUDENT_REF)
+            test_users = self._get_list(
+                f"/courses/{self.config.course_id}/users",
+                path,
+                {"enrollment_type[]": ["student_view"]},
+            )
+            if len(test_users) == 1:  # ambiguous or absent: unresolved, so counted as removed
+                by_id.add(int(test_users[0]["id"]))
         if not refs or self.config.student_ref == "alias":
             return by_id
         users = self._get_list(

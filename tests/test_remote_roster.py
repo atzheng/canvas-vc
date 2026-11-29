@@ -146,3 +146,48 @@ def test_cache_roundtrip_and_aliases_file(fake: FakeCanvas, tmp_path: Path) -> N
 def test_only_get_requests(fake: FakeCanvas) -> None:
     reader.read(fake.client("read"), make_ctx())
     assert {e.method for e in fake.log} == {"GET"}
+
+
+def test_test_student_is_cached_as_reserved_ref_in_every_mode(fake: FakeCanvas) -> None:
+    fake.add_user("Test Student", role="StudentViewEnrollment")  # no login or SIS id
+    tid = next(u["id"] for u in fake.users.values() if u["name"] == "Test Student")
+    for mode, aliases in (("login_id", None), ("sis", None), ("alias", {"stu-1": "aexample"})):
+        cache = reader.read(fake.client(), make_ctx(mode), aliases=aliases)
+        assert cache.students["test-student"] == tid
+        assert cache.ref_for(tid) == "test-student"
+        assert len(cache.students) == (2 if mode == "alias" else 4)
+    assert fake.writes() == []
+
+
+def test_no_test_student_means_no_entry(fake: FakeCanvas) -> None:
+    assert "test-student" not in reader.read(fake.client(), make_ctx()).students
+
+
+def test_real_student_holding_the_reserved_ref_is_an_error_without_names(
+    fake: FakeCanvas,
+) -> None:
+    fake.add_user("Test Student", role="StudentViewEnrollment")
+    fake.add_user("Dee Collision", login_id="test-student")
+    with pytest.raises(ValidationError) as exc:
+        reader.read(fake.client(), make_ctx())
+    assert "Collision" not in str(exc.value) and "test-student" in str(exc.value)
+    # Without a test student the same real student is fine.
+    other = FakeCanvas(course_id=C)
+    other.add_user("Dee Collision", login_id="test-student")
+    assert "test-student" in reader.read(other.client(), make_ctx()).students
+
+
+def test_aliased_real_student_colliding_with_reserved_ref_is_an_error(fake: FakeCanvas) -> None:
+    fake.add_user("Test Student", role="StudentViewEnrollment")
+    with pytest.raises(ValidationError, match="reserved"):
+        reader.read(fake.client(), make_ctx("alias"), aliases={"test-student": "aexample"})
+
+
+def test_several_test_students_are_left_out_with_a_warning(
+    fake: FakeCanvas, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.add_user("Test One", role="StudentViewEnrollment")
+    fake.add_user("Test Two", role="StudentViewEnrollment")
+    cache = reader.read(fake.client(), make_ctx())
+    assert "test-student" not in cache.students
+    assert "several Student View test students" in capsys.readouterr().err

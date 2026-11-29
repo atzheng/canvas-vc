@@ -16,7 +16,7 @@ from rich.console import Console
 
 from canvas_sync.config import CourseConfig
 from canvas_sync.errors import ValidationError
-from canvas_sync.model.roster import RosterCache
+from canvas_sync.model.roster import TEST_STUDENT_REF, RosterCache
 from canvas_sync.model.serialize import load_yaml
 from canvas_sync.remote.context import FetchContext
 from canvas_sync.remote.http import CanvasClient
@@ -50,6 +50,8 @@ def read(
     aliases: Mapping[str, str] | None = None,
 ) -> RosterCache:
     """Fetch sections, active students and groups into a ``RosterCache``.
+
+    The Student View test student is included as ``test-student``.
 
     ``aliases`` maps alias -> login ID (``load_aliases``); required when
     ``student_ref: alias``. Students with no usable ref (no login/SIS id, or no alias) are
@@ -102,7 +104,28 @@ def _students(
         if ref in out:
             raise ValidationError("Canvas: two students share the same student ref")
         out[ref] = int(user["id"])
+    _add_test_student(client, cfg, out)
     return out
+
+
+def _add_test_student(client: CanvasClient, cfg: CourseConfig, out: dict[str, int]) -> None:
+    """Add the Student View test student under ``TEST_STUDENT_REF`` (any ``student_ref`` mode).
+
+    It has no real login or SIS id. A real student already holding the ref is an error (the
+    ref would be ambiguous); several test students are ambiguous too, so none is added.
+    """
+    found: list[dict[str, Any]] = client.get(
+        f"/courses/{cfg.course_id}/users",
+        {"enrollment_type[]": "student_view", "enrollment_state[]": "active"},
+    )
+    if not found:
+        return
+    if TEST_STUDENT_REF in out:
+        raise ValidationError(f"Canvas: a student's ref is the reserved {TEST_STUDENT_REF!r}")
+    if len(found) > 1:
+        _warn(f"Canvas: several Student View test students; {TEST_STUDENT_REF!r} left out")
+        return
+    out[TEST_STUDENT_REF] = int(found[0]["id"])
 
 
 def _groups(client: CanvasClient, ctx: FetchContext) -> dict[str, int]:

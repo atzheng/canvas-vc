@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from canvas_sync.errors import ValidationError
 from canvas_sync.model.overrides import Override
 
+TEST_STUDENT_REF = "test-student"  # reserved ref for the Student View test student
+
 
 class Roster(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")

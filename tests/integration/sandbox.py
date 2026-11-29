@@ -42,6 +42,7 @@ from canvas_sync.commands.push import PushResult, run_push
 from canvas_sync.config import CourseConfig, load_config
 from canvas_sync.errors import CanvasAPIError, CanvasSyncError
 from canvas_sync.model.base import Kind
+from canvas_sync.model.roster import TEST_STUDENT_REF as ROSTER_TEST_STUDENT_REF
 from canvas_sync.model.roster import RosterCache
 from canvas_sync.plan.core import Plan
 from canvas_sync.remote import roster
@@ -99,7 +100,7 @@ def assert_suite_name(name: str | None, ident: int) -> None:
 
 def student_refs(student_id: int) -> set[str]:
     """The only student refs an override may name: the test student."""
-    return {TEST_STUDENT_REF, f"unknown:{student_id}"}
+    return {TEST_STUDENT_REF, ROSTER_TEST_STUDENT_REF, f"unknown:{student_id}"}
 
 
 def check_scope(plan: Plan, student_id: int) -> None:
@@ -595,8 +596,8 @@ class Harness:
 
     def minimal_roster(self) -> None:
         """Replace the fetched roster cache (it lists real students) with the test student
-        alone, under the `unknown:<id>` ref that fetch writes for it. Never printed."""
-        cache = RosterCache(students={f"unknown:{self.student_id}": self.student_id})
+        alone, under the reserved `test-student` ref that fetch writes for it. Never printed."""
+        cache = RosterCache(students={ROSTER_TEST_STUDENT_REF: self.student_id})
         roster.write_cache(self.root, cache)
 
     def _git(self, *args: str) -> str:
