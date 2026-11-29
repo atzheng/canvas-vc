@@ -32,7 +32,7 @@ from rich.console import Console
 from canvas_sync.errors import ValidationError
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course
-from canvas_sync.model.modules import Module, ModuleItem
+from canvas_sync.model.modules import Module, ModuleItem, module_keys
 from canvas_sync.plan.core import Action, Operation
 
 _REF_KIND = {"page": Kind.PAGE, "assignment": Kind.ASSIGNMENT, "file": Kind.FILE}
