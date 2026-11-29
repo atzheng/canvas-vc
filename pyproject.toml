@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 canvas = "canvas_sync.cli:app"
+git-remote-canvas = "canvas_sync.remote_helper:cli"
 
 [dependency-groups]
 dev = [

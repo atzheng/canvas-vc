@@ -820,6 +820,7 @@ REMOTE_REF = "refs/remotes/canvas/main"
 def repo_root(start: Path) -> Path
 def head_commit(root) -> str | None
 def ref_commit(root, ref=REMOTE_REF) -> str | None
+def config_values(root, key: str) -> list[str]                       # git config --get-all; [] if unset
 def write_tree(root, files: Mapping[str, bytes | BlobRef]) -> str     # hash-object + mktree, nested
 def commit_tree(root, tree: str, parents: list[str], message: str) -> str
 def update_ref(root, ref: str, new: str, old: str | None) -> None    # compare-and-swap
@@ -911,6 +912,11 @@ If the fast-forward fails, the target commit is kept at `refs/canvas/pushed`. Th
 difference check runs before canvas/main is moved. There's no separate write-back commit.
 
 `plan.diff` and `validate` ignore every path under `.canvas/`.
+
+**Remote helper** (`remote_helper.py`, console script `git-remote-canvas`): speaks the git
+remote-helper protocol (capabilities `option`, `fetch`, `push`); `list` calls `run_fetch`,
+`push` calls `run_push(yes=True)`; no other logic. stdout is protocol only, messages go to
+stderr. See SPEC.md "Native git".
 
 ## 12. Testing
 

@@ -117,6 +117,32 @@ The URL is built from `canvas_url`, `course_id` and the `canvas_id` stored in
 the file. Nothing is fetched, so it works offline. An object that has not been
 pushed yet has no `canvas_id` and cannot be opened.
 
+## Native git commands
+
+`git fetch` and `git push` can talk to Canvas directly through the
+`git-remote-canvas` helper (installed with the package; it must be on `PATH`,
+so use `uv run git ...` or activate `.venv`). Inside a course repository:
+
+```console
+$ git remote add canvas canvas::
+$ git config remote.canvas.fetch '+refs/heads/*:refs/canvas/remote/*'
+$ git fetch canvas                          # same as canvas fetch
+$ git merge canvas/main
+$ git push canvas main                      # same as canvas push
+$ git push --dry-run canvas main            # same as canvas push --dry-run
+$ git push -o confirm-grading-change canvas main
+```
+
+The second line matters: without it git would overwrite `canvas/main` after a
+push, and the helper refuses to run. Confirm flags are push options
+(`confirm-grading-change`, `confirm-access-removal`, `confirm-notify`,
+`confirm-delete-files`, also `no-delete`, `allow-dirty`). The helper never
+prompts; a refused push exits non-zero and prints the option to add. Only
+your checked-out branch can be pushed, to `main`. See SPEC.md.
+
+`git ls-remote canvas`, `git fetch --all` and `git remote update` also read Canvas
+and record a snapshot. To merge, use `canvas pull`, not `git pull canvas main`.
+
 ## Conflicts
 
 `pull` merges the latest Canvas snapshot (`canvas/main`) into your branch with

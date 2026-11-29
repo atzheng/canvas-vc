@@ -67,9 +67,35 @@ The tool doesn't implement merging. Git does. This gives us for free:
 | `canvas validate` | offline checks: frontmatter, references, dates, roster names | — |
 | `canvas open <path>` | open the object on Canvas | — |
 
-Optional, later: a real git remote helper (`git-remote-canvas`), so that
-`git fetch canvas` and `git push canvas` work natively. The commands above are
-v1 because they're simpler to build and debug.
+### Native git: `git-remote-canvas`
+
+A git remote helper makes `git fetch canvas` and `git push canvas main` work
+natively. It calls the same code as the commands above (no logic of its own),
+so the results are identical to `canvas fetch` and `canvas push`.
+
+```console
+$ git remote add canvas canvas::
+$ git config remote.canvas.fetch '+refs/heads/*:refs/canvas/remote/*'
+$ git fetch canvas            # same as: canvas fetch (canvas/main moves)
+$ git push canvas main        # same as: canvas push --yes
+$ git push --dry-run canvas main
+$ git push -o confirm-grading-change canvas main
+```
+
+- The second `git remote` line is required: git writes the pushed commit to its
+  tracking ref after a push, which must not be `refs/remotes/canvas/main`
+  (that ref holds the snapshot of what Canvas stored). The helper refuses to
+  run when the fetch refspec maps there.
+- Confirm flags are push options (`-o confirm-grading-change`,
+  `-o confirm-access-removal`, `-o confirm-notify`, `-o confirm-delete-files`,
+  scoped as `-o 'confirm-grading-change <path>'`), plus `-o no-delete` and
+  `-o allow-dirty`. Nothing is ever prompted: an unconfirmed risk refuses and
+  the hint is printed on stderr. `--dry-run` shows the plan and writes nothing.
+- Only the checked-out branch can be pushed, and only to `main`. Other refs,
+  deletes and `other:main` are refused.
+- Token and `course.yaml` come from the repository, as for `canvas fetch`.
+  `git fetch canvas` reads Canvas whenever git lists the remote (also
+  `git ls-remote canvas`). One remote, named `canvas`, for now.
 
 ### Push rules
 
@@ -609,7 +635,7 @@ and is unchanged.
 4. Run the file-replacement sandbox test → files + `_meta.yaml`.
 5. Modules (+ module overrides if supported).
 6. Announcements, deletion rules, `.canvasignore`.
-7. Later: `git-remote-canvas` helper, relative dates for term rollover,
+7. Later: relative dates for term rollover,
    `stable_link`, building lecture PDFs from the slides repo before push.
 
 ## Open questions
