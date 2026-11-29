@@ -224,3 +224,18 @@ def test_module_keys_match_dump_tree(tmp_path: Path) -> None:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_bytes(data)
     assert dump_tree(load_tree(tmp_path)) == dump_tree(c)
+
+
+def test_module_keys_with_names_that_look_like_suffixes() -> None:
+    from canvas_sync.model.modules import module_keys
+
+    mods = [Module(name=n) for n in ("A", "A#2", "A")]
+    assert module_keys(mods) == ["modules.yaml#A", "modules.yaml#A#2", "modules.yaml#A#3"]
+
+
+def test_unreferenced_footnote_definition_gives_no_ref() -> None:
+    # md2html renders nothing for a footnote definition that is never referenced.
+    c = make_course(pages={"a": "text\n\n[^1]: [fn](ghost.md)"})
+    idx = build_index(c)
+    assert idx.outbound.get("pages/a.md", ()) == ()
+    assert idx.broken == ()
