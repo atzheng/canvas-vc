@@ -80,6 +80,12 @@ def fetch_course(
     ctx = replace(ctx, roster=cache)
 
     meta = files.read_files_meta(client, ctx, progress=progress)
+    ctx = replace(
+        ctx,
+        wrapper_pages=frozenset(
+            e.stable_page for e in meta.files.values() if e.stable_link and e.stable_page
+        ),
+    )
     tree, refs = _tree_paths(client, ctx, meta)
 
     objects: dict[ObjectKey, CanvasObject] = {}

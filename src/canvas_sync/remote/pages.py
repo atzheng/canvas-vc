@@ -85,7 +85,11 @@ def _plan(
     """(slug -> path, slug -> path for pages matched to a previous object, previous)."""
     cid = ctx.config.course_id
     listing: list[dict[str, Any]] = client.get(f"/courses/{cid}/pages")
-    remote = {str(p["url"]): p for p in sorted(listing, key=lambda p: p.get("page_id") or 0)}
+    remote = {
+        str(p["url"]): p
+        for p in sorted(listing, key=lambda p: p.get("page_id") or 0)
+        if str(p["url"]) not in ctx.wrapper_pages  # stable_link wrapper pages: not user pages
+    }
     previous = previous_objects(ctx, Kind.PAGE)
 
     claimed: dict[str, str] = {}  # slug -> tree path, existing objects

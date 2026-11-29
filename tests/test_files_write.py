@@ -404,3 +404,124 @@ def test_mass_delete_needs_confirmation(fake: FakeCanvas, s: Seed, repo: Path) -
     result, out = push(fake, repo, confirmed={"--confirm-delete-files"})
     assert result.ok, out
     assert not fake.files
+
+
+# ---- stable_link wrapper pages (bead 6fu) -----------------------------------------------
+
+
+def _pages(fake: FakeCanvas) -> dict[Any, dict[str, Any]]:
+    return fake.state("pages").get("pages", {})
+
+
+def _set_stable(repo: Path, rel: str, extra: str = "") -> None:
+    meta = repo / "files/_meta.yaml"
+    text = meta.read_text()
+    assert f"  {rel}:\n" in text
+    meta.write_text(text.replace(f"  {rel}:\n", f"  {rel}:\n    stable_link: true\n{extra}", 1))
+    commit(repo)
+
+
+def _wrapper_row(fake: FakeCanvas, name: str) -> dict[str, Any]:
+    (row,) = [p for p in _pages(fake).values() if p["title"] == name]
+    return row
+
+
+def test_stable_link_creates_wrapper_page_and_records_slug(
+    fake: FakeCanvas, s: Seed, repo: Path
+) -> None:
+    _set_stable(repo, "lectures/01.pdf")
+    fake.log.clear()
+    result, out = push(fake, repo)
+    assert result.ok and result.fast_forwarded, out
+    assert "01.pdf (link page)" in out
+    assert writes(fake) == ["POST /courses/101/pages"]
+    row = _wrapper_row(fake, "01.pdf")
+    assert f"/courses/101/files/{s.slides['id']}" in row["body"]
+    meta = (repo / "files/_meta.yaml").read_text()
+    assert f"stable_page: {row['url']}" in meta
+    # not a user page: no pages/ file, and a second push and fetch are no-ops
+    assert not list((repo / "pages").glob("01*"))
+    fake.log.clear()
+    again, _ = push(fake, repo)
+    assert again.ops_total == 0 and writes(fake) == []
+    assert run_fetch(repo, fake.client("read"), load_config(repo)).commit is None
+
+
+def test_wrapper_url_is_stable_across_replacement(fake: FakeCanvas, s: Seed, repo: Path) -> None:
+    _set_stable(repo, "lectures/01.pdf")
+    first, out = push(fake, repo)
+    assert first.ok, out
+    slug = _wrapper_row(fake, "01.pdf")["url"]
+    old_id = s.slides["id"]
+    (repo / "files/lectures/01.pdf").write_bytes(b"slides v2")
+    commit(repo)
+    fake.log.clear()
+    result, out = push(fake, repo)
+    assert result.ok and result.fast_forwarded, out
+    new = by_name(fake, "01.pdf")
+    assert new["id"] != old_id
+    row = _wrapper_row(fake, "01.pdf")
+    assert row["url"] == slug and len(_pages(fake)) == 3  # same page, none added
+    assert f"/files/{new['id']}" in row["body"] and f"/files/{old_id}" not in row["body"]
+    assert not [w for w in writes(fake) if w.startswith("POST /courses/101/pages")]
+    assert f"stable_page: {slug}" in (repo / "files/_meta.yaml").read_text()
+    fake.log.clear()
+    again, _ = push(fake, repo)
+    assert again.ops_total == 0 and writes(fake) == []
+
+
+def test_new_stable_link_file_gets_wrapper_in_same_push(
+    fake: FakeCanvas, s: Seed, repo: Path
+) -> None:
+    (repo / "files/new.pdf").write_bytes(b"new")
+    meta = repo / "files/_meta.yaml"
+    meta.write_text(meta.read_text() + "  new.pdf:\n    stable_link: true\n")
+    commit(repo)
+    result, out = push(fake, repo)
+    assert result.ok, out
+    row = _wrapper_row(fake, "new.pdf")
+    assert f"/files/{by_name(fake, 'new.pdf')['id']}" in row["body"]
+    assert f"stable_page: {row['url']}" in (repo / "files/_meta.yaml").read_text()
+
+
+def test_wrapper_page_follows_file_published_state(fake: FakeCanvas, s: Seed, repo: Path) -> None:
+    _set_stable(repo, "lectures/01.pdf", "    published: false\n")
+    result, out = push(fake, repo)
+    assert result.ok, out
+    assert _wrapper_row(fake, "01.pdf")["published"] is False
+
+
+def test_stable_link_off_stops_managing_and_page_shows_in_pages(
+    fake: FakeCanvas, s: Seed, repo: Path
+) -> None:
+    _set_stable(repo, "lectures/01.pdf")
+    push(fake, repo)
+    slug = _wrapper_row(fake, "01.pdf")["url"]
+    meta = repo / "files/_meta.yaml"
+    meta.write_text(meta.read_text().replace("    stable_link: true\n", ""))
+    commit(repo)
+    fake.log.clear()
+    result, out = push(fake, repo)
+    assert result.ok and result.fast_forwarded, out
+    assert writes(fake) == []  # page not deleted or touched
+    assert slug in {p["url"] for p in _pages(fake).values()}
+    assert "stable_page" not in meta.read_text() and "stable_link" not in meta.read_text()
+    assert (repo / "pages/01pdf.md").exists() or list((repo / "pages").glob("01*"))
+
+
+def test_deleting_stable_file_keeps_wrapper_page_and_warns(
+    fake: FakeCanvas, s: Seed, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_stable(repo, "notes.txt")
+    push(fake, repo)
+    slug = _wrapper_row(fake, "notes.txt")["url"]
+    git(repo, "rm", "-q", "files/notes.txt")
+    meta = repo / "files/_meta.yaml"
+    meta.write_text(re.sub(r"  notes\.txt:\n(    .*\n)+", "", meta.read_text()))
+    commit(repo)
+    fake.log.clear()
+    result, out = push(fake, repo)
+    assert result.ok, out
+    assert writes(fake) == [f"DELETE /files/{s.notes['id']}"]
+    assert slug in {p["url"] for p in _pages(fake).values()}
+    assert f"link page {slug} kept on Canvas" in capsys.readouterr().err
