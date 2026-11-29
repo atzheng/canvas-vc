@@ -136,3 +136,15 @@ def test_module_op_link_encodes_fragment() -> None:
     row = _op_row(op)
     assert 'href="/o/modules.yaml%23Week%201"' in row[3]
     assert "modules.yaml#Week 1" in row[3]
+
+
+def test_log_commits_empty_range(tmp_path: Path) -> None:
+    root = make_repo(tmp_path, HEAD, remote_files=REMOTE)
+    assert gitops.log_commits(root, "HEAD", exclude="HEAD") == []
+
+
+def test_changes_view_nothing_unpushed(tmp_path: Path) -> None:
+    root = make_repo(tmp_path, REMOTE, remote_files=REMOTE)
+    git(root, "update-ref", "refs/remotes/canvas/main", "HEAD")
+    out = html(root)
+    assert "None: everything on main is in canvas/main." in out

@@ -591,6 +591,8 @@ def log_commits(
     out = _run(root, args).stdout.decode(errors="replace")
     commits: list[CommitInfo] = []
     # With -z each header ends at a NUL, then one "\n", then NUL-terminated paths.
+    if not out:
+        return []
     for chunk in out.removeprefix("\x01").split("\0\x01"):
         head, _, rest = chunk.partition("\0")
         sha, time, subject = (head.split("\x1f") + ["", ""])[:3]
