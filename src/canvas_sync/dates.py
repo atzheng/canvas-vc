@@ -37,6 +37,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, SupportsIndex
 from zoneinfo import ZoneInfo
 
 from canvas_sync.errors import ValidationError
@@ -46,6 +47,7 @@ LocalDT = datetime  # always timezone-aware, in the course zone, microseconds = 
 _FORMAT = "%Y-%m-%d %H:%M"
 _FORMAT_SECONDS = "%Y-%m-%d %H:%M:%S"
 
+MAX_WEEK = 200
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _WEEK_WORD = re.compile(r"week\b", re.IGNORECASE)
 _RELATIVE = re.compile(
@@ -74,6 +76,25 @@ class RelativeDT(datetime):
         out.relative = text
         return out
 
+    def __reduce_ex__(self, protocol: SupportsIndex) -> tuple[Any, ...]:  # type: ignore[override]
+        """Copy, deepcopy and pickle keep the relative text."""
+        plain = datetime(
+            self.year,
+            self.month,
+            self.day,
+            self.hour,
+            self.minute,
+            self.second,
+            0,
+            self.tzinfo,
+            fold=self.fold,
+        )
+        return (_restore_relative, (plain, self.relative))
+
+
+def _restore_relative(plain: datetime, text: str) -> RelativeDT:
+    return RelativeDT.of(plain, text)
+
 
 @dataclass(frozen=True)
 class Term:
@@ -85,8 +106,8 @@ class Term:
 
     def monday_of(self, week: int) -> date:
         """Monday of week ``week`` (>= 1)."""
-        if week < 1:
-            raise ValidationError(f"week {week} is out of range: weeks start at 1")
+        if not 1 <= week <= MAX_WEEK:
+            raise ValidationError(f"week {week} is out of range: weeks are 1 to {MAX_WEEK}")
         first = self.start - timedelta(days=self.start.weekday())
         offbeat = sorted({b - timedelta(days=b.weekday()) for b in self.breaks})
         cand = first + timedelta(weeks=week - 1)
@@ -112,6 +133,8 @@ def _relative(text: str, tz: ZoneInfo, default_time: time, term: Term | None) ->
         )
     if week < 1:
         raise ValidationError(f"invalid relative date {text!r}: weeks start at 1")
+    if week > MAX_WEEK:
+        raise ValidationError(f"invalid relative date {text!r}: weeks are 1 to {MAX_WEEK}")
     if term is None:
         raise ValidationError(f"relative date {text!r} needs term_start in course.yaml")
     if m[3] is None:

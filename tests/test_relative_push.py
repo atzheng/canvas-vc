@@ -234,3 +234,56 @@ def test_relative_date_without_term_start_fails_validation(fake: FakeCanvas, rep
     assert any(
         "needs term_start" in str(i) and "assignments/homework-1.md" in str(i) for i in issues
     ), issues
+
+
+def test_roll_commit_fetch_merge_keeps_the_roll_then_push_moves_dates(
+    fake: FakeCanvas, repo: Path
+) -> None:
+    to_relative(repo, "2026-09-14")
+    result, _ = push(fake, repo)  # nothing to push; canvas/main is still absolute
+    assert result.ops_total == 0
+    # give canvas/main the term by making one real change
+    edit(repo, HW, "due: week 2 mon 23:59", "due: week 3 fri 23:59")
+    commit(repo, "move due")
+    assert push(fake, repo)[0].ok
+    no_diff(repo)
+    old_main_course = git(repo, "show", "canvas/main:course.yaml")
+    assert "term_start: 2026-09-14" in old_main_course
+
+    edit(repo, "course.yaml", "term_start: 2026-09-14", "term_start: 2027-09-13")
+    commit(repo, "roll the term")
+    before = canvas_dates(fake)
+    assert fetch(fake, repo) is None  # a plain fetch changes nothing: Canvas is unchanged
+    assert git(repo, "show", "canvas/main:course.yaml") == old_main_course
+    diff = git(repo, "diff", "canvas/main", "HEAD", "--", "course.yaml")
+    assert "+term_start: 2027-09-13" in diff  # the roll shows as a diff against canvas/main
+    git(repo, "merge", "-q", "canvas/main")  # nothing to merge, clean
+    assert "term_start: 2027-09-13" in (repo / "course.yaml").read_text()
+    assert "due: week 3 fri 23:59" in (repo / HW).read_text()
+    assert canvas_dates(fake) == before
+
+    result, out = push(fake, repo)
+    assert result.ok and result.fast_forwarded, out
+    assert canvas_dates(fake)["due"] == "2027-10-02T06:59:00Z"  # week 3 fri of the new term
+    assert "term_start: 2027-09-13" in git(repo, "show", "canvas/main:course.yaml")
+    assert "due: week 3 fri 23:59" in git(repo, "show", f"canvas/main:{HW}")
+    no_diff(repo)
+    assert git(repo, "diff", "canvas/main", "--", "course.yaml") == ""
+    assert fetch(fake, repo) is None
+
+
+def test_roll_with_a_remote_edit_merges_cleanly(fake: FakeCanvas, repo: Path) -> None:
+    to_relative(repo, "2026-09-14")
+    edit(repo, HW, "due: week 2 mon 23:59", "due: week 3 fri 23:59")
+    commit(repo, "move due")
+    assert push(fake, repo)[0].ok
+    edit(repo, "course.yaml", "term_start: 2026-09-14", "term_start: 2027-09-13")
+    commit(repo, "roll the term")
+    # someone changes the page title on Canvas
+    page = next(iter(fake.state("pages")["pages"].values()))
+    page["title"] = "Syllabus (edited)"
+    assert fetch(fake, repo) is not None
+    assert git(repo, "merge", "-q", "canvas/main", check=False) == ""
+    assert gitops.unmerged_paths(repo) == []
+    assert "term_start: 2027-09-13" in (repo / "course.yaml").read_text()
+    assert "due: week 3 fri 23:59" in (repo / HW).read_text()

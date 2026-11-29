@@ -88,6 +88,16 @@ def _head_course(root: Path) -> Course | None:
         return None
 
 
+def snapshot_config(head: CourseConfig, previous: Course | None) -> CourseConfig:
+    """Config for a plain fetch's snapshot: HEAD's, but with the term of the previous
+    canvas/main, so the snapshot's dates stay consistent with its own course.yaml and a
+    term change in HEAD shows up as a diff instead of being undone. Without a previous
+    snapshot, or one with no term_start, HEAD's term is used."""
+    if previous is None or previous.config.term_start is None:
+        return head
+    return head.with_term_of(previous.config)
+
+
 def run_fetch(
     root: Path, client: CanvasClient, config: CourseConfig, progress: Progress | None = None
 ) -> FetchResult:
@@ -101,6 +111,7 @@ def run_fetch(
     config, ignore = committed_inputs(root, config)
     prev = gitops.ref_commit(root)
     previous = gitops.load_course_at(root, prev) if prev else None
+    config = snapshot_config(config, previous)
     bodies = bodies_at(root, prev)
     ctx = FetchContext(
         config=config,

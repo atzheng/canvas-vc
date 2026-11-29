@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import os
-from datetime import date, time
+from datetime import date, time, timedelta
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, available_timezones
 
-from pydantic import BaseModel, ConfigDict, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, HttpUrl, field_validator, model_validator
 from pydantic import ValidationError as PydanticValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -52,6 +52,21 @@ class CourseConfig(BaseModel):
         if v not in available_timezones():
             raise ValueError(f"unknown IANA timezone {v!r}")
         return v
+
+    @model_validator(mode="after")
+    def _check_breaks(self) -> CourseConfig:
+        if self.term_start is not None:
+            first = self.term_start - timedelta(days=self.term_start.weekday())
+            for b in self.term_breaks:
+                if first <= b < first + timedelta(days=7):
+                    raise ValueError(f"term_breaks: {b.isoformat()} is in week 1")
+        return self
+
+    def with_term_of(self, other: CourseConfig) -> CourseConfig:
+        """This config with ``other``'s term_start and term_breaks."""
+        return self.model_copy(
+            update={"term_start": other.term_start, "term_breaks": list(other.term_breaks)}
+        )
 
     @property
     def term(self) -> Term | None:

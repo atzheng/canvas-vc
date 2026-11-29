@@ -68,13 +68,33 @@ def test_breaks_before_term_and_unsorted_breaks() -> None:
     assert term.monday_of(10) == date(2026, 11, 16)
 
 
-def test_break_in_first_week_pushes_week_one() -> None:
-    term = Term(date(2026, 9, 3), (date(2026, 9, 1),))
-    assert term.monday_of(1) == date(2026, 9, 7)
+def test_break_in_term_starts_week_is_a_config_error() -> None:
+    with pytest.raises(ValueError, match=r"term_breaks: 2026-09-01 is in week 1"):
+        cfg(term_start=date(2026, 9, 3), term_breaks=[date(2026, 9, 1)])
+    cfg(term_start=date(2026, 9, 3), term_breaks=[date(2026, 9, 7)])  # next week is fine
+
+
+def test_huge_week_is_a_validation_error_not_overflow() -> None:
+    with pytest.raises(ValidationError, match="weeks are 1 to 200"):
+        rel("week 99999999 mon")
+    with pytest.raises(ValidationError, match="weeks are 1 to 200"):
+        rel("week 201 mon")
+    rel("week 200 mon")
+
+
+def test_relative_dt_survives_copy_deepcopy_pickle() -> None:
+    import copy
+    import pickle
+
+    dt = rel("week 3 fri 23:59")
+    for other in (copy.copy(dt), copy.deepcopy(dt), pickle.loads(pickle.dumps(dt))):
+        assert isinstance(other, RelativeDT)
+        assert format_local(other) == "week 3 fri 23:59"
+        assert to_canvas(other) == to_canvas(dt)
 
 
 def test_week_below_one_rejected() -> None:
-    with pytest.raises(ValidationError, match="weeks start at 1"):
+    with pytest.raises(ValidationError, match="weeks are 1 to 200"):
         TERM.monday_of(0)
 
 
@@ -340,6 +360,28 @@ def test_keep_relative_is_a_no_op_without_relative_refs(tmp_path: Path) -> None:
     plain = absolute(load(tmp_path))
     assert keep_relative(plain, [plain]) is plain
     assert keep_relative(plain, []) is plain
+
+
+def test_reference_text_is_reresolved_under_the_snapshot_term(tmp_path: Path) -> None:
+    """A reference (HEAD) on a rolled term still matches a fetch made under the old term."""
+    from dataclasses import replace
+
+    old = load(tmp_path / "old")
+    head = load(
+        tmp_path / "head",
+        {
+            **TREE,
+            "course.yaml": COURSE.replace("2026-09-03", "2027-09-02").replace(
+                "2026-10-14", "2027-10-13"
+            ),
+        },
+    )
+    fetched = absolute(old)  # Canvas still has the old term's instants
+    text = dump_tree(keep_relative(fetched, [head]))["assignments/hw1.md"].decode()
+    assert "due: week 3 fri 23:59" in text
+    # and under the rolled term the old instants no longer match
+    rolled = replace(fetched, config=head.config)
+    assert "due: 2026" in dump_tree(keep_relative(rolled, [head]))["assignments/hw1.md"].decode()
 
 
 def test_changed_instant_is_written_absolute(tmp_path: Path) -> None:

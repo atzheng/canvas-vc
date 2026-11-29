@@ -178,8 +178,18 @@ path (and override/entry position). Dates are resolved at load, so `Course` hold
 refetch and the staleness check: the expected/base course). For each datetime field (found by
 object, matched by canvas id else tree path, plus field path) the first reference with a value
 decides: if it is relative and resolves to the fetched instant its `RelativeDT` is used, else
-the fetched absolute value stays. A fetch with no relative references returns the course
-unchanged. `dates.parse_local` is the only place that knows the syntax.
+the fetched absolute value stays. A reference's text is re-resolved (with its own time of
+day as the default) under the snapshot's term, `course.config`, and kept only if that gives the
+fetched instant. `run_fetch` builds the snapshot config from HEAD's with the term fields
+(`term_start`, `term_breaks`) of the previous canvas/main (`commands.fetch.snapshot_config`;
+HEAD's term when there is no previous snapshot or it has no `term_start`), so canvas/main's
+dates are always consistent with its own course.yaml and a term roll in HEAD is a diff, not
+undone by a fetch/merge. The push refetch uses the pushed commit's term (it just wrote dates
+under it); `check_stale` resolves under the base (canvas/main) term so it compares like for
+like. The reference may come from another branch's HEAD; that is fine. `Config` rejects a
+`term_breaks` date in term_start's own week, and weeks are limited to 1..200. `RelativeDT`
+keeps its text through copy, deepcopy and pickle. A fetch with no relative references returns
+the course unchanged. `dates.parse_local` is the only place that knows the syntax.
 
 Which default time to use: `due` uses `defaults.assignment.due_time`.
 `unlock`, `publish_at` and `post_at` use `defaults.unlock_time`. `lock` uses

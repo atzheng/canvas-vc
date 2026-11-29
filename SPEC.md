@@ -272,11 +272,18 @@ To reuse the course next term, change `term_start` (and `term_breaks`) and
 push: every relative date moves. Push and plan compare the resolved instants,
 so a relative date equal to the Canvas value is no operation.
 
+A week number must be 1 to 200, and `term_breaks` must not contain a date in
+week 1.
+
 Canvas only stores instants, so fetch keeps the relative form for a field when
 HEAD's value for that same object and field is relative and still resolves to
 the fetched instant (when HEAD has no value there, canvas/main's previous value
 is used instead). Otherwise, for example when the date was changed on Canvas,
-the absolute date is written.
+the absolute date is written. The text is resolved under the term in
+canvas/main's own course.yaml, not HEAD's: a plain fetch keeps the previous
+canvas/main's `term_start`/`term_breaks`, so after you roll the term in HEAD
+a fetch changes no dates, and the roll shows as a diff against canvas/main
+until you push (push then writes the new dates and records the new term).
 
 | key          | meaning                                 | pages | assignments | announcements | files | modules |
 |--------------|-----------------------------------------|:-----:|:-----------:|:-------------:|:-----:|:-------:|

@@ -2,8 +2,9 @@
 
 Canvas only stores instants, so a fetch yields absolute dates. ``keep_relative`` puts the
 relative form back for every date field where a reference course (HEAD, then the previous
-canvas/main) has the same object and field written relatively and that text still resolves
-to the fetched instant. Everything else stays absolute.
+canvas/main) has the same object and field written relatively and that text, resolved under
+the snapshot's own term (``course.config``), gives the fetched instant.
+Everything else stays absolute.
 """
 
 from __future__ import annotations
@@ -12,10 +13,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
-from canvas_sync.dates import RelativeDT, to_canvas
+from canvas_sync.dates import RelativeDT, Term, parse_local, to_canvas
+from canvas_sync.errors import ValidationError
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course
 from canvas_sync.model.modules import module_keys
@@ -89,7 +92,21 @@ class _Refs:
         return self.by_path[i].get(path)
 
 
-def _keeper(refs: _Refs, kind: str, path: str, obj: CanvasObject) -> _Fn:
+def _reresolve(old: RelativeDT, dt: datetime, tz: ZoneInfo, term: Term | None) -> RelativeDT | None:
+    """``old``'s text resolved under the snapshot's own term; it is kept only when that is the
+    fetched instant (the reference's own term may differ, e.g. HEAD after a term roll)."""
+    try:
+        new = parse_local(old.relative, tz, old.timetz().replace(tzinfo=None), term)
+    except ValidationError:
+        return None
+    if isinstance(new, RelativeDT) and to_canvas(new) == to_canvas(dt):
+        return new
+    return None
+
+
+def _keeper(
+    refs: _Refs, kind: str, path: str, obj: CanvasObject, tz: ZoneInfo, term: Term | None
+) -> _Fn:
     def fn(field: Path, dt: datetime) -> datetime:
         if isinstance(dt, RelativeDT) and dt.relative:
             return dt
@@ -97,8 +114,8 @@ def _keeper(refs: _Refs, kind: str, path: str, obj: CanvasObject) -> _Fn:
             old = _lookup(refs.find(i, kind, path, obj), field)
             if old is None or old is False:
                 continue  # this reference has no value here; ask the next
-            if isinstance(old, RelativeDT) and old.relative and to_canvas(old) == to_canvas(dt):
-                return old
+            if isinstance(old, RelativeDT) and old.relative:
+                return _reresolve(old, dt, tz, term) or dt
             return dt
         return dt
 
@@ -111,13 +128,14 @@ def keep_relative(course: Course, refs: Sequence[Course]) -> Course:
     if not any(_has_relative(r) for r in refs):
         return course
     lookup = _Refs(refs)
+    tz, term = course.config.tz, course.config.term
     objects: dict[ObjectKey, CanvasObject] = {}
     for key, obj in course.objects.items():
-        objects[key] = map_dates(obj, _keeper(lookup, key.kind.value, key.path, obj))
+        objects[key] = map_dates(obj, _keeper(lookup, key.kind.value, key.path, obj, tz, term))
     files = {p: objects.get(ObjectKey(Kind.FILE, p), e) for p, e in course.files_meta.files.items()}
     meta = course.files_meta.model_copy(update={"files": files})
     mods = [
-        map_dates(mod, _keeper(lookup, "module", mkey, mod))
+        map_dates(mod, _keeper(lookup, "module", mkey, mod, tz, term))
         for mkey, mod in zip(module_keys(course.modules), course.modules, strict=True)
     ]
     return replace(course, objects=objects, files_meta=meta, modules=mods)
