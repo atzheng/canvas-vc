@@ -3,7 +3,8 @@
 Order of events in :func:`run_push`:
 
 1. refusals that need no network: unmerged paths, conflict markers, dirty tree,
-   canvas/main not an ancestor of HEAD, ``validate`` errors;
+   canvas/main not an ancestor of HEAD, ``validate`` errors in the tree at HEAD (the tree
+   that is sent, not the work tree, which ``--allow-dirty`` can leave different);
 2. plan = diff(canvas/main, HEAD), with ``.canvasignore`` applied to both trees;
 3. display, then refusals that need the live guard (hard blocks, missing confirm flags)
    and the live staleness check of every touched object, then the confirmation prompt;
@@ -19,6 +20,8 @@ tree, so objects created by this push keep the file paths the user gave them.
 from __future__ import annotations
 
 import dataclasses
+import shutil
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +35,7 @@ from canvas_sync import gitops
 from canvas_sync.apply import ApplyResult, apply, needs_guard
 from canvas_sync.commands.diff import build_plan
 from canvas_sync.commands.fetch import bodies_at, committed_inputs
-from canvas_sync.commands.validate import find_conflicts, has_errors, validate_tree
+from canvas_sync.commands.validate import Issue, find_conflicts, has_errors, validate_tree
 from canvas_sync.config import CourseConfig, get_token, load_config
 from canvas_sync.errors import (
     CanvasSyncError,
@@ -173,8 +176,23 @@ def check_repo(root: Path, *, allow_dirty: bool) -> tuple[str, str]:
     return head, main
 
 
-def check_validation(root: Path, console: Console) -> None:
-    issues = validate_tree(root)
+def validate_commit(root: Path, commit: str) -> list[Issue]:
+    """``validate_tree`` over the tree of ``commit`` (what push sends), not the work tree.
+    The untracked roster cache is the work tree's."""
+    with tempfile.TemporaryDirectory(prefix="canvas-validate-") as tmp:
+        base = Path(tmp)
+        gitops.export_for_validation(root, commit, base)
+        cache = base / roster.CACHE_PATH
+        src = root / roster.CACHE_PATH
+        if src.is_file() and not cache.exists():
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, cache)
+        return validate_tree(base)
+
+
+def check_validation(root: Path, console: Console, head: str) -> None:
+    """Validate the tree at ``head``, the tree push plans from and sends."""
+    issues = validate_commit(root, head)
     errors = [i for i in issues if i.severity == "error"]
     for issue in issues:
         if issue.severity == "warning":
@@ -472,7 +490,7 @@ def run_push(
     progress = safe(progress)
     confirmed = set(confirmed or ())
     head, main = check_repo(root, allow_dirty=allow_dirty)
-    check_validation(root, out)
+    check_validation(root, out, head)
 
     config, ignore = committed_inputs(root, config)
     plan, base, target = build_plan(root, ignore, head=head, main=main)

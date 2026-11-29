@@ -389,6 +389,26 @@ def load_course_at(
         return load_tree(base, file_hashes=hashes)
 
 
+def export_for_validation(root: Path, commit: str, dest: Path) -> None:
+    """Write ``commit``'s tree into ``dest`` for offline validation.
+
+    Everything outside ``files/`` (and ``files/_meta.yaml``) is written with its bytes; other
+    ``files/`` blobs become empty placeholders, since validation only checks that they exist.
+    """
+    small: list[tuple[str, str]] = []
+    for path, sha in _tree_blobs(root, commit):
+        if path.startswith("files/") and path != "files/_meta.yaml":
+            target = dest / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"")
+        else:
+            small.append((path, sha))
+    for path, content in _read_blobs(root, small).items():
+        target = dest / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+
+
 def merge_with_output(root: Path, ref: str = REMOTE_REF, rebase: bool = False) -> tuple[int, str]:
     """:func:`merge`, also returning git's message: the first non-empty stderr line, else the
     last stdout line, else ``""`` (for a one-line report)."""

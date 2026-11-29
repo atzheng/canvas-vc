@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from canvas_sync import gitops
 from canvas_sync.cli import app
 from canvas_sync.commands.validate import Issue, fix_tree, has_errors, validate_tree
 from canvas_sync.errors import ValidationError
@@ -293,8 +294,22 @@ def test_push_check_validation_prints_warnings(tmp_path: Path) -> None:
     root = tree(tmp_path, {"assignments/hw.md": HW.format(ov=ov)})
     (root / ".canvas").mkdir()
     (root / ".canvas" / "roster-cache.json").write_text(CACHE.model_dump_json(), encoding="utf-8")
+    import os
+    import subprocess
+
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@x",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@x",
+    }
+    for args in (["init", "-q"], ["add", "-A", "--", "."], ["commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(root), *args], check=True, env=env, capture_output=True)
+    head = gitops.head_commit(root)
+    assert head is not None
     buf = StringIO()
-    check_validation(root, Console(file=buf, width=200))
+    check_validation(root, Console(file=buf, width=200), head)
     assert (
         "warning: assignments/hw.md: student 'unknown:55' is not in the roster cache"
         in buf.getvalue()
