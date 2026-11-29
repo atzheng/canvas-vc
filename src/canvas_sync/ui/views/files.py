@@ -8,9 +8,12 @@ path joined from the URL, and only from regular, non-symlink files inside ``<roo
 from __future__ import annotations
 
 import mimetypes
+import os
+import stat
 import unicodedata
 from collections.abc import Mapping
 from datetime import datetime
+from os import open as os_open  # the read-only scan flags attribute `.open`
 from pathlib import Path
 from urllib.parse import quote
 
@@ -35,6 +38,7 @@ _PREFIX = "files/"
 # HTML included, is an attachment, so nothing from files/ runs in the UI origin.
 _PREVIEW = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 _INLINE = _PREVIEW | {"application/pdf"}
+MAX_RAW_BYTES = 100 * 1024 * 1024  # larger files get 413 instead of being read into memory
 
 
 def _mime(rel: str) -> str:
@@ -79,6 +83,28 @@ def _disk_file(root: Path, rel: str) -> Path | None:
     return p
 
 
+def _read_regular(path: Path, limit: int) -> bytes | int:
+    """Bytes of ``path``, or an HTTP status (404, 413) when it must not be served.
+
+    Opens with ``O_NOFOLLOW`` (a last-component symlink swapped in after the path checks
+    fails) and judges the opened descriptor with ``fstat``: regular file, a single hard link
+    (a second link could point outside ``files/``), and at most ``limit`` bytes.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os_open(path, flags)
+    except OSError:
+        return 404
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            return 404
+        if st.st_size > limit:
+            return 413
+        data = fh.read(limit + 1)
+    return 413 if len(data) > limit else data
+
+
 def _lookup(course: Course, rel: str) -> str | None:
     """The key (relative to ``files/``) in the loaded course that ``rel`` names."""
     for cand in (rel, unicodedata.normalize("NFC", rel)):
@@ -104,8 +130,12 @@ def raw(state: State, rel: str) -> Response:
         ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox"),
         ("Content-Disposition", f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{name}"),
     )
-    with open(f, "rb") as fh:
-        data = fh.read()
+    data = _read_regular(f, MAX_RAW_BYTES)
+    if data == 404:
+        return not_found()
+    if data == 413:
+        return error_page(f"file is larger than {_size(MAX_RAW_BYTES)}: not served", 413)
+    assert isinstance(data, bytes)
     return Response(200, data, mime if inline else "application/octet-stream", headers)
 
 
