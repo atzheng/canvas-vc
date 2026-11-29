@@ -337,3 +337,26 @@ def test_removing_the_only_override_hides_the_submission_and_restoring_it_brings
     client.post(f"{base}/overrides", json={"assignment_override": {"student_ids": [ann]}})
     client.put(base, json={"assignment": {"only_visible_to_overrides": True}})
     assert states() == {ann: "submitted", bob: "deleted"}
+
+
+def test_group_override_keeps_members_submissions_visible(fake: FakeCanvas) -> None:
+    from tests.fake_canvas.assignments import add_assignment
+
+    ann = fake.add_user("Ann Test")["id"]
+    bob = fake.add_user("Bob Test")["id"]
+    cy = fake.add_user("Cy Test")["id"]
+    cat = fake.add_group_category("Teams")["id"]
+    team = fake.add_group(cat, "Team A", members=[ann, bob])["id"]
+    a = add_assignment(fake, "hw", only_visible_to_overrides=True)["id"]
+    row = {"workflow_state": "submitted", "attempt": 1}
+    fake.seed_submissions(a, [{**row, "user_id": u} for u in (ann, bob, cy)])
+    client = fake.client("write")
+    base = f"/courses/{C}/assignments/{a}"
+
+    def states() -> dict[int, str]:
+        return {s["user_id"]: s["workflow_state"] for s in fake.submissions[a]}
+
+    ov = client.post(f"{base}/overrides", json={"assignment_override": {"group_id": team}})
+    assert states() == {ann: "submitted", bob: "submitted", cy: "deleted"}
+    client.delete(f"{base}/overrides/{ov['id']}")
+    assert set(states().values()) == {"deleted"}
