@@ -13,13 +13,13 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Literal
 
-from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course
-from canvas_sync.model.modules import Module
+from canvas_sync.model.modules import module_keys
 from canvas_sync.render.links import LinkContext, is_relative_ref, resolve_relative
+from canvas_sync.render.md2html import make_parser
 
 LinkKind = Literal["link", "image", "module_item"]
 
@@ -80,7 +80,7 @@ def _html_refs(html: str, base_line: int) -> list[_Raw]:
 
 def _md_refs(body: str) -> list[_Raw]:
     out: list[_Raw] = []
-    for block in MarkdownIt("commonmark").enable(["table", "strikethrough"]).parse(body):
+    for block in make_parser().parse(body):
         start = (block.map[0] + 1) if block.map else 1
         if block.type == "html_block":
             out.extend(_html_refs(block.content, start))
@@ -100,21 +100,6 @@ def _inline_refs(tokens: list[Token], start: int) -> Iterator[_Raw]:
             yield _Raw(str(t.attrGet("src") or ""), True, line)
         elif t.type == "html_inline":
             yield from _html_refs(t.content, line)
-
-
-def _module_keys(modules: list[Module]) -> list[tuple[str, Module]]:
-    """Same scheme as ``dump_tree``: ``modules.yaml#<name>``, ``#<name>#2`` for repeats."""
-    taken: set[str] = set()
-    out: list[tuple[str, Module]] = []
-    for m in modules:
-        key = f"modules.yaml#{m.name}"
-        n = 2
-        while key in taken:
-            key = f"modules.yaml#{m.name}#{n}"
-            n += 1
-        taken.add(key)
-        out.append((key, m))
-    return out
 
 
 def _body(obj: CanvasObject) -> tuple[str, bool] | None:
@@ -163,7 +148,7 @@ def build_index(course: Course) -> Index:
             if found:
                 outbound[key.path] = found
 
-    for mkey, mod in _module_keys(course.modules):
+    for mkey, mod in zip(module_keys(course.modules), course.modules, strict=True):
         items: list[Link] = []
         for item in mod.items:
             target: str | None = None

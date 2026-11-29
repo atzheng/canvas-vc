@@ -19,12 +19,11 @@ from canvas_sync.dates import format_local
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course
 from canvas_sync.model.files import FileEntry
-from canvas_sync.model.modules import Module
+from canvas_sync.model.modules import Module, module_keys
 from canvas_sync.model.overrides import Override
 from canvas_sync.render.links import LinkContext, is_relative_ref, resolve_relative
-from canvas_sync.render.md2html import _make_md  # pyright: ignore[reportPrivateUsage]
+from canvas_sync.render.md2html import make_md
 from canvas_sync.ui.index import Index, Link
-from canvas_sync.ui.index import _module_keys as module_keys  # pyright: ignore[reportPrivateUsage]
 from canvas_sync.ui.layout import Response, badge, esc, link, not_found, obj_href, page, table
 from canvas_sync.ui.state import State
 
@@ -83,7 +82,7 @@ def diff_state(local: CanvasObject, remote: Course | None, key: str) -> tuple[st
         return "unknown", []
     other: CanvasObject | None
     if key.startswith("modules.yaml#"):
-        other = dict(module_keys(remote.modules)).get(key)
+        other = dict(zip(module_keys(remote.modules), remote.modules, strict=True)).get(key)
     else:
         other = next((o for k, o in remote.objects.items() if k.path == key), None)
     if other is None:
@@ -145,7 +144,7 @@ def render_body(course: Course, path: str, body: str) -> str:
     # md2html's own pass (Canvas URLs) stays a no-op because no object has an id there; the
     # rule added below resolves targets itself and rewrites them to UI routes.
     noop = LinkContext(course.config.course_id, path, lambda _k: None, lambda _k, _i: None)
-    md = _make_md(noop, [], [])
+    md = make_md(noop, [], [])
     # Math would be <img src="/equation_images/..."> (a 404 here): show the LaTeX as code.
     for math_rule in ("math_inline", "math_inline_double", "math_block"):
         md.add_render_rule(math_rule, _render_math_code)
@@ -194,7 +193,7 @@ def _rows(course: Course) -> list[tuple[str, Kind, CanvasObject]]:
     out: list[tuple[str, Kind, CanvasObject]] = []
     for key in sorted(course.objects):
         out.append((key.path, key.kind, course.objects[key]))
-    for path, m in module_keys(course.modules):
+    for path, m in zip(module_keys(course.modules), course.modules, strict=True):
         out.append((path, Kind.MODULE, m))
     return out
 
@@ -325,7 +324,7 @@ def _find(course: Course, path: str) -> tuple[Kind, CanvasObject] | None:
     for key, obj in course.objects.items():
         if key.path == path:
             return key.kind, obj
-    for mpath, m in module_keys(course.modules):
+    for mpath, m in zip(module_keys(course.modules), course.modules, strict=True):
         if mpath == path:
             return Kind.MODULE, m
     return None

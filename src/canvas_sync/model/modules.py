@@ -249,14 +249,18 @@ class Module(CanvasObject):
 # ---------------------------------------------------------------------------
 
 
-def _module_key(name: str, taken: dict[str, CanvasObject]) -> str:
-    """Same scheme as ``dump_tree``: ``modules.yaml#<name>``, ``#<name>#2`` for repeats."""
-    key = f"{FILENAME}#{name}"
-    n = 2
-    while key in taken:
-        key = f"{FILENAME}#{name}#{n}"
-        n += 1
-    return key
+def module_keys(mods: list[Module]) -> list[str]:
+    """Tree keys: ``modules.yaml#<name>``, ``#<name>#2`` for repeats (the ``dump_tree`` scheme)."""
+    taken: set[str] = set()
+    out: list[str] = []
+    for m in mods:
+        key, n = f"{FILENAME}#{m.name}", 2
+        while key in taken:  # Canvas allows duplicate module names; keep both, in order
+            key = f"{FILENAME}#{m.name}#{n}"
+            n += 1
+        taken.add(key)
+        out.append(key)
+    return out
 
 
 def _date(value: object, cfg: CourseConfig, where: str) -> LocalDT | None:
@@ -342,10 +346,8 @@ class _Spec:
         path = root / FILENAME
         if not path.exists():
             return {}
-        out: dict[str, CanvasObject] = {}
-        for m in parse_modules(path.read_text(encoding="utf-8"), cfg):
-            out[_module_key(m.name, out)] = m
-        return out
+        mods = parse_modules(path.read_text(encoding="utf-8"), cfg)
+        return dict(zip(module_keys(mods), mods, strict=True))
 
     def dump(self, objs: dict[str, CanvasObject], cfg: CourseConfig) -> dict[str, bytes]:
         """Modules are written in dict order (the order on Canvas); no modules, no file."""
