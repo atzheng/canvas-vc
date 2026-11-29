@@ -507,6 +507,18 @@ def restore_local_files(root: Path, before: str, ref: str = REMOTE_REF) -> bool:
     return fast_forward(root, commit)
 
 
+def unrestored_local_files(root: Path, before: str, ref: str = REMOTE_REF) -> list[str]:
+    """Paths ``restore_local_files`` would restore (in ``before``, not in HEAD, not in the
+    merge base of ``before`` and ``ref``); after it returned False, the ones it could not."""
+    base = _run(root, ["merge-base", before, ref], ok=(0, 1)).stdout.decode().strip()
+    if not base:
+        return []
+    managed = set(_out(root, ["ls-tree", "-r", "--name-only", "--full-tree", base]).splitlines())
+    have = set(_out(root, ["ls-tree", "-r", "--name-only", "--full-tree", "HEAD"]).splitlines())
+    was = _out(root, ["ls-tree", "-r", "--name-only", "--full-tree", before]).splitlines()
+    return [p for p in was if p not in have and p not in managed]
+
+
 def ahead_behind(root: Path, ref: str = REMOTE_REF) -> tuple[int, int]:
     """(commits in HEAD not in ``ref``, commits in ``ref`` not in HEAD); (0, 0) if either
     is missing."""

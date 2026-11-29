@@ -43,7 +43,15 @@ def merge_canvas(root: Path, rebase: bool, console: Console) -> bool:
         return True
     code, message = gitops.merge_with_output(root, rebase=rebase)
     if code == 0 and rebase and head is not None:
-        gitops.restore_local_files(root, head)
+        if not gitops.restore_local_files(root, head):
+            lost = gitops.unrestored_local_files(root, head)
+            if lost:
+                console.print(
+                    f"warning: could not restore local files after rebase: {', '.join(lost)}"
+                    " (a file is in the way?); recover them from " + head[:12],
+                    markup=False,
+                    highlight=False,
+                )
     if code == 0:
         console.print(f"{'rebased onto' if rebase else 'merged'} canvas/main", highlight=False)
         return True
