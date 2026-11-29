@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import threading
 import urllib.error
 import urllib.request
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from canvas_sync.ui.server import dispatch, make_server
+from canvas_sync.ui.views import files as files_view
 from tests.helpers.ui_repo import COURSE_YAML, make_repo
 
 META = """\
@@ -144,6 +146,56 @@ def test_raw_refuses_symlinked_files_dir(tmp_path: Path) -> None:
     root = make_repo(tmp_path, files)
     os.symlink(real, root / "files")
     assert dispatch(root, "/files/raw/lectures/01.pdf").status == 404
+
+
+def test_raw_refuses_symlinked_parent_dir(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "01.pdf").write_bytes(b"top secret")
+    root = make_repo(tmp_path, FILES)
+    shutil.rmtree(root / "files" / "lectures")
+    os.symlink(outside, root / "files" / "lectures")
+    r = dispatch(root, "/files/raw/lectures/01.pdf")
+    assert r.status == 404 and b"top secret" not in r.body
+
+
+def test_raw_refuses_hard_links(tmp_path: Path) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("top secret")
+    root = make_repo(tmp_path, FILES)
+    os.link(secret, root / "files" / "hard.txt")
+    meta = META + "  hard.txt: {sha256: " + "a" * 64 + "}\n"
+    (root / "files" / "_meta.yaml").write_text(meta)
+    r = dispatch(root, "/files/raw/hard.txt")
+    assert r.status == 404 and b"top secret" not in r.body
+
+
+def test_raw_size_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = make_repo(tmp_path, FILES)
+    monkeypatch.setattr(files_view, "MAX_RAW_BYTES", 5)
+    r = dispatch(root, "/files/raw/lectures/01.pdf")  # 12 bytes
+    assert r.status == 413 and b"%PDF" not in r.body
+    monkeypatch.setattr(files_view, "MAX_RAW_BYTES", 12)
+    assert dispatch(root, "/files/raw/lectures/01.pdf").status == 200
+
+
+def test_read_regular_nofollow_and_fifo(tmp_path: Path) -> None:
+    real = tmp_path / "real.txt"
+    real.write_bytes(b"abc")
+    link = tmp_path / "link.txt"
+    os.symlink(real, link)
+    assert files_view._read_regular(link, 100) == 404  # symlink swapped in after path checks
+    assert files_view._read_regular(real, 100) == b"abc"
+    assert files_view._read_regular(real, 2) == 413
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    assert files_view._read_regular(fifo, 100) == 404
+
+
+def test_files_page_thumbnails_lazy(tmp_path: Path) -> None:
+    root = make_repo(tmp_path, FILES)
+    body = dispatch(root, "/files").body.decode()
+    assert "<img" in body and all('loading="lazy"' in t for t in body.split("<img")[1:])
 
 
 def test_raw_missing_on_disk_entry(tmp_path: Path) -> None:
