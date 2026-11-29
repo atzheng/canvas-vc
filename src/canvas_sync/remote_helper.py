@@ -100,12 +100,15 @@ class Helper:
         return self.root if self.root is not None else gitops.repo_root(Path.cwd())
 
     def check_refspec(self, root: Path) -> None:
-        """Refuse a remote whose tracking refs would overwrite refs/remotes/canvas/*."""
+        """Accept only fetch refspecs whose destination is under refs/canvas/remote/ (anything
+        else, e.g. refs/remotes/canvas/*, refs/canvas/pushed, short forms or no destination,
+        could let git overwrite canvas/main or another tool ref)."""
         for spec in gitops.config_values(root, f"remote.{self.remote}.fetch"):
             dst = spec.partition(":")[2]
-            if dst.startswith("refs/remotes/canvas/") or dst == gitops.REMOTE_REF:
+            if not dst.startswith("refs/canvas/remote/") or ".." in dst:
                 raise CanvasSyncError(
-                    f"remote {self.remote!r} would let git overwrite {gitops.REMOTE_REF}; run: "
+                    f"remote {self.remote!r}: fetch refspec {spec!r} must map into "
+                    f"refs/canvas/remote/ (git would otherwise overwrite {gitops.REMOTE_REF}); run: "
                     f"git config remote.{self.remote}.fetch '{TRACKING_FETCH_REFSPEC}'"
                 )
 
@@ -168,7 +171,7 @@ class Helper:
                 with self.client_factory(config, "read") as client:
                     run_fetch(root, client, config)
             main = gitops.ref_commit(root)
-        except CanvasSyncError as e:
+        except (CanvasSyncError, ValueError, OSError) as e:
             self.say(f"error: {e}")
             # an empty list would look like a successful fetch of nothing
             self.stdout.flush()
@@ -230,7 +233,7 @@ class Helper:
                     confirmed=set(self.flags),
                     console=console,
                 )
-        except CanvasSyncError as e:
+        except (CanvasSyncError, ValueError, OSError) as e:
             self.say(f"error: {e}")
             for flag in sorted(ALL_FLAGS):
                 if flag in str(e):
@@ -252,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         return Helper(sys.stdin, sys.stdout, sys.stderr, remote=remote).run()
     except SystemExit as e:
         return int(e.code) if isinstance(e.code, int) else 1
-    except CanvasSyncError as e:
+    except (CanvasSyncError, ValueError, OSError) as e:
         sys.stderr.write(f"error: {e}\n")
         return 1
 

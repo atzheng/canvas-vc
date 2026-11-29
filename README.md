@@ -140,6 +140,9 @@ push, and the helper refuses to run. Confirm flags are push options
 prompts; a refused push exits non-zero and prints the option to add. Only
 your checked-out branch can be pushed, to `main`. See SPEC.md.
 
+`git ls-remote canvas`, `git fetch --all` and `git remote update` also read Canvas
+and record a snapshot. To merge, use `canvas pull`, not `git pull canvas main`.
+
 ## Conflicts
 
 `pull` merges the latest Canvas snapshot (`canvas/main`) into your branch with

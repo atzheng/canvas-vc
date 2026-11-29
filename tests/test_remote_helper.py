@@ -103,6 +103,7 @@ def server(fake: FakeCanvas) -> Iterator[str]:
     srv, url = _serve(fake)
     yield url
     srv.shutdown()
+    srv.server_close()
 
 
 @pytest.fixture
@@ -403,3 +404,37 @@ def test_helper_without_token_fails_cleanly(
 
 
 _unused: Callable[..., Any] | None = None
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "+refs/heads/*:refs/canvas/pushed",
+        "+refs/heads/*:remotes/canvas/main",
+        "+refs/heads/main:refs/remotes/canvas/main",
+        "refs/heads/main",
+        "+refs/heads/*:refs/canvas/remote/../remotes/canvas/*",
+    ],
+)
+def test_only_private_fetch_refspec_accepted(fake: FakeCanvas, local: Path, spec: str) -> None:
+    git(local, "config", "remote.canvas.fetch", spec)
+    code, out, err, modes = drive(local, fake, "list for-push\n\n")
+    assert code == 1 and "refs/canvas/remote/" in err and modes == []
+
+
+def test_bad_canvas_url_gives_error_line_not_traceback(fake: FakeCanvas, local: Path) -> None:
+    commit_edit(local, "pages/notes.md", "Plain notes.", "Edited.")
+
+    def factory(config: CourseConfig, mode: str) -> CanvasClient:
+        raise ValueError("base_url is malformed")
+
+    out, err = io.StringIO(), io.StringIO()
+    Helper(
+        io.StringIO("push refs/heads/main:refs/heads/main\n\n"),
+        out,
+        err,
+        root=local,
+        client_factory=factory,
+    ).run()
+    assert out.getvalue().startswith("error refs/heads/main base_url is malformed")
+    assert "Traceback" not in err.getvalue()
