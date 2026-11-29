@@ -241,6 +241,25 @@ def test_allow_dirty_pushes_head_not_the_edit(fake: FakeCanvas, repo: Path) -> N
     assert "Dirty welcome" in (repo / "pages/syllabus.md").read_text()  # edit survives
 
 
+def test_allow_dirty_validates_head_not_the_work_tree_fix(fake: FakeCanvas, repo: Path) -> None:
+    """A committed malformed file fails validation even if the work tree has it fixed."""
+    edit(repo, "assignments/homework-1.md", "points: 10", "points: not-a-number")
+    commit(repo)
+    edit(repo, "assignments/homework-1.md", "points: not-a-number", "points: 10")  # uncommitted fix
+    refuses(fake, repo, ValidationError, "validation failed", allow_dirty=True)
+
+
+def test_allow_dirty_ignores_uncommitted_bad_edit(fake: FakeCanvas, repo: Path) -> None:
+    """A valid commit is pushed even though an uncommitted edit is malformed."""
+    edit(repo, "pages/notes.md", "Plain notes.", "Committed notes.")
+    commit(repo)
+    edit(repo, "assignments/homework-1.md", "points: 10", "points: not-a-number")
+    result, _ = push(fake, repo, allow_dirty=True)
+    assert result.ok
+    pages = {p["url"]: p for p in fake.state("pages")["pages"].values()}
+    assert "Committed notes." in pages["notes"]["body"]
+
+
 def test_refuses_when_canvas_main_not_merged(fake: FakeCanvas, s: Seed, repo: Path) -> None:
     pg = next(p for p in fake.state("pages")["pages"].values() if p["url"] == "syllabus")
     pg["body"] = "<p>Changed on Canvas.</p>"

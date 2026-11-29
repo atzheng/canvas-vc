@@ -389,6 +389,42 @@ def load_course_at(
         return load_tree(base, file_hashes=hashes)
 
 
+def _export_target(dest: Path, path: str) -> Path:
+    """``dest / path``, refusing any tree path that could land outside ``dest``."""
+    parts = path.split("/")
+    if path.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        raise CanvasSyncError(f"{path!r}: unsafe path in the committed tree")
+    target = dest / path
+    if not target.resolve().is_relative_to(dest.resolve()):
+        raise CanvasSyncError(f"{path!r}: unsafe path in the committed tree")
+    return target
+
+
+def export_for_validation(root: Path, commit: str, dest: Path) -> None:
+    """Write ``commit``'s tree into ``dest`` for offline validation.
+
+    Everything outside ``files/`` (and ``files/_meta.yaml``) is written with its bytes; other
+    ``files/`` blobs become empty placeholders, since validation only checks they exist.
+    Raises ``CanvasSyncError`` (before writing anything) for a path with an empty, ``.`` or
+    ``..`` component or an absolute path.
+    """
+    small: list[tuple[str, str]] = []
+    placeholders: list[Path] = []
+    for path, sha in _tree_blobs(root, commit):
+        target = _export_target(dest, path)
+        if path.startswith("files/") and path != "files/_meta.yaml":
+            placeholders.append(target)
+        else:
+            small.append((path, sha))
+    for target in placeholders:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"")
+    for path, content in _read_blobs(root, small).items():
+        target = dest / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+
+
 def merge_with_output(root: Path, ref: str = REMOTE_REF, rebase: bool = False) -> tuple[int, str]:
     """:func:`merge`, also returning git's message: the first non-empty stderr line, else the
     last stdout line, else ``""`` (for a one-line report)."""
