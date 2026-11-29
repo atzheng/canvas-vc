@@ -32,7 +32,7 @@ from rich.console import Console
 from canvas_sync.errors import ValidationError
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course
-from canvas_sync.model.modules import FILENAME, Module, ModuleItem
+from canvas_sync.model.modules import Module, ModuleItem
 from canvas_sync.plan.core import Action, Operation
 
 _REF_KIND = {"page": Kind.PAGE, "assignment": Kind.ASSIGNMENT, "file": Kind.FILE}
@@ -76,20 +76,6 @@ class PlacedItem(ModuleItem, CanvasObject):  # pyright: ignore[reportIncompatibl
 
 def _warn(message: str) -> None:
     Console(stderr=True).print(f"warning: {message}", markup=False, highlight=False, soft_wrap=True)
-
-
-def module_keys(mods: list[Module]) -> list[str]:
-    """``modules.yaml#<name>``, ``#<name>#2`` for repeats (the ``dump_tree`` scheme)."""
-    taken: set[str] = set()
-    out: list[str] = []
-    for m in mods:
-        key, n = f"{FILENAME}#{m.name}", 2
-        while key in taken:
-            key = f"{FILENAME}#{m.name}#{n}"
-            n += 1
-        taken.add(key)
-        out.append(key)
-    return out
 
 
 def _lis(seq: list[int]) -> set[int]:

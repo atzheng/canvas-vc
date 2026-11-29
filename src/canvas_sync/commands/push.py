@@ -45,11 +45,11 @@ from canvas_sync.errors import (
 )
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course, dump_tree
-from canvas_sync.model.modules import Module, ModuleItem
+from canvas_sync.model.modules import Module, ModuleItem, module_keys
 from canvas_sync.model.roster import RosterCache
 from canvas_sync.plan.announcements import unpublish_instead
 from canvas_sync.plan.core import Action, Operation, Plan, unconfirmed_risks
-from canvas_sync.plan.modules import PlacedItem, module_keys
+from canvas_sync.plan.modules import PlacedItem
 from canvas_sync.progress import Progress, rich_progress, safe
 from canvas_sync.remote import files as files_writer
 from canvas_sync.remote import roster

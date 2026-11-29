@@ -20,7 +20,7 @@ from canvas_sync.config import CourseConfig, load_config
 from canvas_sync.errors import ValidationError
 from canvas_sync.model.base import CanvasObject, FilesMetaSpec, Kind, ObjectKey
 from canvas_sync.model.files import FileEntry, FilesMeta
-from canvas_sync.model.modules import Module
+from canvas_sync.model.modules import Module, module_keys
 from canvas_sync.model.roster import Roster
 from canvas_sync.model.serialize import dump_yaml, load_yaml
 
@@ -123,15 +123,6 @@ def load_tree(root: Path, file_hashes: Mapping[str, str] | None = None) -> Cours
     return Course(cfg, objects, files_meta, modules, load_roster(root))
 
 
-def _module_key(name: str, taken: dict[str, CanvasObject]) -> str:
-    key = f"modules.yaml#{name}"
-    n = 2
-    while key in taken:  # Canvas allows duplicate module names; keep both, in order
-        key = f"modules.yaml#{name}#{n}"
-        n += 1
-    return key
-
-
 def dump_tree(course: Course) -> dict[str, bytes]:
     """Path -> exact file contents; canonical (LF, UTF-8, no BOM), sorted by path."""
     cfg = course.config
@@ -147,8 +138,7 @@ def dump_tree(course: Course) -> dict[str, bytes]:
     for kind, spec in model.REGISTRY.items():
         objs: dict[str, CanvasObject] = {}
         if kind is Kind.MODULE:
-            for m in course.modules:
-                objs[_module_key(m.name, objs)] = m
+            objs.update(zip(module_keys(course.modules), course.modules, strict=True))
         elif kind is Kind.FILE and hasattr(spec, "dump_files_meta"):
             files = cast(FilesMetaSpec, spec).dump_files_meta(course.files_meta, cfg)
             _merge(out, files)

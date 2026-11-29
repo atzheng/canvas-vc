@@ -219,7 +219,7 @@ If the FILE spec has these methods, `load_tree`/`dump_tree` use them for
 `files/lectures/01.pdf`) and mirror its entries into `Course.objects`; `dump`
 is then not called for FILE. Without them, `load`/`dump` carry the entries only.
 `dump_tree` gives modules the keys `modules.yaml#<name>` (`#<name>#2` for a
-repeated name), in `Course.modules` order.
+repeated name), in `Course.modules` order. The public helper `model.modules.module_keys(mods) -> list[str]` is the single source of this scheme (used by `dump_tree`, `load`, plan, push and the UI).
 
 `model/__init__.py` registers **all five** TypeSpecs from the start (F3
 creates them as stubs that load and dump nothing). Type beads fill in their
@@ -370,7 +370,7 @@ URL forms: page `/courses/{c}/pages/{slug}`, assignment
 `/courses/{c}/files/{id}?wrap=1`, image `/courses/{c}/files/{id}/preview`.
 `?query` and `#fragment` on a relative link are carried through.
 
-`render/md2html.py` also has `md_to_html_report(md, ctx) -> RenderResult(html,
+`render/md2html.py` exports `make_parser() -> MarkdownIt` (the one Markdown dialect: commonmark + tables, strikethrough, footnotes, `$` math; the UI link index parses with it) and `make_md(ctx, missing, unresolved)` (parser plus Canvas render rules and link rewriting). It also has `md_to_html_report(md, ctx) -> RenderResult(html,
 missing_links, unresolved_links)`. `missing_links`: no such local object (an
 error for `validate`/push). `unresolved_links`: the object exists locally but
 has no canvas_id yet (needs `ctx.exists`). Push renders again after creating

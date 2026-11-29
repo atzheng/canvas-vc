@@ -105,10 +105,16 @@ def _render_math_block(
     return f'<p style="text-align: center;">{equation_img(tokens[idx].content)}</p>\n'
 
 
-def _make_md(ctx: LinkContext, missing: list[str], unresolved: list[str]) -> MarkdownIt:
+def make_parser() -> MarkdownIt:
+    """The Markdown dialect canvas-sync reads (commonmark, tables, footnotes, math)."""
     md = MarkdownIt("commonmark").enable(["table", "strikethrough"])
     md.use(footnote_plugin)
     md.use(dollarmath_plugin, allow_space=False, allow_digits=False, double_inline=True)
+    return md
+
+
+def make_md(ctx: LinkContext, missing: list[str], unresolved: list[str]) -> MarkdownIt:
+    md = make_parser()
 
     md.add_render_rule("fence", _render_fence)
     md.add_render_rule("math_inline", _render_math_inline)
@@ -171,7 +177,7 @@ def _make_md(ctx: LinkContext, missing: list[str], unresolved: list[str]) -> Mar
 def md_to_html_report(md: str, link_ctx: LinkContext) -> RenderResult:
     missing: list[str] = []
     unresolved: list[str] = []
-    html = _make_md(link_ctx, missing, unresolved).render(md)
+    html = make_md(link_ctx, missing, unresolved).render(md)
     return RenderResult(
         html=html, missing_links=sorted(set(missing)), unresolved_links=sorted(set(unresolved))
     )

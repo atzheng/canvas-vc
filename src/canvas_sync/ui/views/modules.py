@@ -10,24 +10,9 @@ from collections.abc import Mapping
 from canvas_sync.dates import LocalDT, format_local
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course
-from canvas_sync.model.modules import Module, ModuleItem
+from canvas_sync.model.modules import Module, ModuleItem, module_keys
 from canvas_sync.ui.layout import Response, badge, esc, link, obj_href, page, table
 from canvas_sync.ui.state import State
-
-
-def module_keys(modules: list[Module]) -> list[tuple[str, Module]]:
-    """``modules.yaml#<name>``, ``#<name>#2`` for repeats (same scheme as ``dump_tree``)."""
-    taken: set[str] = set()
-    out: list[tuple[str, Module]] = []
-    for m in modules:
-        key = f"modules.yaml#{m.name}"
-        n = 2
-        while key in taken:
-            key = f"modules.yaml#{m.name}#{n}"
-            n += 1
-        taken.add(key)
-        out.append((key, m))
-    return out
 
 
 def item_target(item: ModuleItem) -> str | None:
@@ -144,7 +129,7 @@ def render(state: State, path: str, query: Mapping[str, list[str]]) -> Response:
     body = "<h1>Modules</h1>"
     if not course.modules:
         body += '<p class="mute">no modules</p>'
-    for key, m in module_keys(course.modules):
+    for key, m in zip(module_keys(course.modules), course.modules, strict=True):
         broken = {lk.target for lk in idx.outbound.get(key, ()) if lk.broken}
         body += _module_block(course, key, m, names, broken)
     placed = {

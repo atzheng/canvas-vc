@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from canvas_sync.config import CourseConfig
 from canvas_sync.model.announcement import Announcement
 from canvas_sync.model.assignment import Assignment
@@ -185,3 +187,40 @@ def test_deterministic_order() -> None:
     idx = build_index(c)
     assert list(idx.outbound) == sorted(idx.outbound)
     assert [lk.source for lk in idx.backlinks["pages/a.md"]] == ["pages/m.md", "pages/z.md"]
+
+
+def test_footnote_definition_is_a_real_link_like_md2html() -> None:
+    # md2html's footnote plugin handles "[^1]: ..." as a definition, not a link reference.
+    c = make_course(pages={"a": "text[^1]\n\n[^1]: [fn](b.md)", "b": ""})
+    assert targets(build_index(c), "pages/a.md") == [("pages/b.md", "link", False)]
+    assert build_index(c).broken == ()
+
+
+def test_dollar_math_is_not_a_link_and_agrees_with_md2html() -> None:
+    from canvas_sync.render.links import LinkContext
+    from canvas_sync.render.md2html import md_to_html_report
+
+    body = "$[m](ghost.md)$ and $$[n](ghost.md)$$"
+    assert build_index(make_course(pages={"a": body})).outbound.get("pages/a.md", ()) == ()
+    ctx = LinkContext(1, "pages/a.md", lambda k: None, lambda k, i: None, lambda p: False)
+    assert md_to_html_report(body, ctx).missing_links == []
+
+
+def test_module_keys_match_dump_tree(tmp_path: Path) -> None:
+    from canvas_sync.model.course import dump_tree, load_tree
+    from canvas_sync.model.modules import module_keys
+
+    mods = [Module(name=n) for n in ("W", "X", "W", "W")]
+    assert module_keys(mods) == [
+        "modules.yaml#W",
+        "modules.yaml#X",
+        "modules.yaml#W#2",
+        "modules.yaml#W#3",
+    ]
+    # the helper is what dump_tree/load_tree use: a round trip keeps all four, in order
+    c = make_course(modules=mods)
+    assert [m.name for m in c.modules] == ["W", "X", "W", "W"]
+    for rel, data in dump_tree(c).items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(data)
+    assert dump_tree(load_tree(tmp_path)) == dump_tree(c)
