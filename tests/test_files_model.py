@@ -17,6 +17,7 @@ from canvas_sync.model.files import (
     FileSettings,
     FilesMeta,
     glob_match,
+    parse_files_meta,
 )
 from tests.helpers.fixed_point import assert_files_meta_fixed_point, write_files
 
@@ -388,3 +389,13 @@ def test_redundant_setting_not_written_so_rule_edit_applies(cfg: CourseConfig) -
         files={"files/a.pdf": FileEntry(path="a.pdf", canvas_id=1)},
     )
     assert new.effective("files/a.pdf").hidden is False
+
+
+def test_stable_page_round_trips_and_duplicates_are_rejected(cfg: CourseConfig) -> None:
+    text = "files:\n  a.txt:\n    canvas_id: 1\n    stable_link: true\n    stable_page: a-txt\n"
+    meta = parse_files_meta(text, cfg)
+    assert meta.files["files/a.txt"].stable_page == "a-txt"
+    assert FILE_SPEC.dump_files_meta(meta, cfg)["files/_meta.yaml"].decode() == text
+    dup = text + "  b.txt:\n    stable_link: true\n    stable_page: a-txt\n"
+    with pytest.raises(ValidationError, match="duplicate stable_page"):
+        parse_files_meta(dup, cfg)

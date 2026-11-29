@@ -53,10 +53,11 @@ KEY_ORDER = [
     "unlock",
     "lock",
     "stable_link",
+    "stable_page",
 ]
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _TOP_KEYS = frozenset({"defaults", "rules", "files"})
-_ENTRY_KEYS = frozenset({"canvas_id", "sha256", "stable_link", *_SETTING_FIELDS})
+_ENTRY_KEYS = frozenset({"canvas_id", "sha256", "stable_link", "stable_page", *_SETTING_FIELDS})
 
 
 # Date setting: a datetime, None = inherit from the layer below, False = explicitly
@@ -75,6 +76,7 @@ class FileEntry(CanvasObject):
     unlock: DateSetting = None
     lock: DateSetting = None
     stable_link: bool = False
+    stable_page: str | None = None  # url slug of the wrapper page push made for stable_link
 
 
 class FileSettings(BaseModel):
@@ -341,12 +343,16 @@ def _entry(rel: str, m: dict[str, Any], cfg: CourseConfig) -> FileEntry:
     link = m.get("stable_link")
     if link is not None and not isinstance(link, bool):
         raise _fail(f"{where}: stable_link must be true or false")
+    page = m.get("stable_page")
+    if page is not None and not (isinstance(page, str) and page.strip()):
+        raise _fail(f"{where}: stable_page must be a non-empty page url")
     s = _settings(m, cfg, where)
     return FileEntry(
         canvas_id=cid,
         path=rel,
         sha256=sha or "",
         stable_link=bool(link),
+        stable_page=page,
         **s.model_dump(),
     )
 
@@ -377,6 +383,7 @@ def parse_files_meta(text: str, cfg: CourseConfig) -> FilesMeta:
     files: dict[str, FileEntry] = {}
     folded: dict[str, str] = {}
     ids: dict[int, str] = {}
+    pages: dict[str, str] = {}
     for raw_rel, v in _mapping(top.get("files"), "files").items():
         _check_rel_path(raw_rel)
         rel = _nfc(raw_rel)
@@ -389,6 +396,13 @@ def parse_files_meta(text: str, cfg: CourseConfig) -> FilesMeta:
             if cid in ids:
                 raise _fail(f"files.{rel}: duplicate canvas_id {cid} (also in {ids[cid]})")
             ids[cid] = rel
+        if entry.stable_page is not None:
+            if entry.stable_page in pages:
+                raise _fail(
+                    f"files.{rel}: duplicate stable_page {entry.stable_page} "
+                    f"(also in {pages[entry.stable_page]})"
+                )
+            pages[entry.stable_page] = rel
         files[_PREFIX + rel] = entry
     return FilesMeta(defaults=defaults, rules=rules, files=files)
 
@@ -419,6 +433,8 @@ def _entry_data(meta: FilesMeta, tree_path: str, e: FileEntry) -> dict[str, Any]
             data[f] = v
     if e.stable_link:
         data["stable_link"] = True
+    if e.stable_page is not None:
+        data["stable_page"] = e.stable_page
     return data
 
 

@@ -48,10 +48,12 @@ from canvas_sync.errors import (
 )
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.course import Course, dump_tree
+from canvas_sync.model.files import FileEntry
 from canvas_sync.model.modules import Module, ModuleItem, module_keys
 from canvas_sync.model.roster import RosterCache
 from canvas_sync.plan.announcements import unpublish_instead
 from canvas_sync.plan.core import Action, Operation, Plan, unconfirmed_risks
+from canvas_sync.plan.files import wrapper_key
 from canvas_sync.plan.modules import PlacedItem
 from canvas_sync.progress import Progress, rich_progress, safe
 from canvas_sync.remote import files as files_writer
@@ -104,7 +106,12 @@ def _with_ids(course: Course, ids: dict[ObjectKey, int | str]) -> Course:
     objs: dict[ObjectKey, CanvasObject] = {}
     for key, obj in course.objects.items():
         new = ids.get(key)
-        objs[key] = obj.model_copy(update={"canvas_id": new}) if new is not None else obj
+        upd: dict[str, object] = {} if new is None else {"canvas_id": new}
+        if key.kind is Kind.FILE and isinstance(obj, FileEntry):
+            slug = ids.get(wrapper_key(key.path))  # wrapper page created or moved by this push
+            if slug is not None:
+                upd["stable_page"] = str(slug)
+        objs[key] = obj.model_copy(update=upd) if upd else obj
     files = {p: objs.get(ObjectKey(Kind.FILE, p), e) for p, e in course.files_meta.files.items()}
     meta = course.files_meta.model_copy(update={"files": files})
     mods: list[Module] = []
@@ -129,6 +136,9 @@ def _existing_ids(target: Course) -> dict[ObjectKey, int | str]:
     for key, obj in target.objects.items():
         if obj.canvas_id is not None:
             ids[key] = obj.canvas_id
+    for path, entry in target.files_meta.files.items():
+        if entry.stable_link and entry.stable_page:
+            ids[wrapper_key(path)] = entry.stable_page
     for mkey, mod in zip(module_keys(target.modules), target.modules, strict=True):
         if mod.canvas_id is not None:
             ids[ObjectKey(Kind.MODULE, mkey)] = mod.canvas_id

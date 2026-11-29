@@ -25,6 +25,9 @@ class FetchContext:
     roster: RosterCache
     ignore: IgnoreRules
     blob_store: BlobStore  # where downloaded file contents go
+    # url slugs of stable_link wrapper pages; set by fetch_course from the files it read,
+    # and left out of pages/ (they belong to their file's entry)
+    wrapper_pages: frozenset[str] = frozenset()
 
 
 @dataclass

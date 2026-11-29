@@ -273,6 +273,21 @@ def validate_tree(root: Path, *, cache: RosterCache | None = None) -> list[Issue
     def exists(path: str) -> bool:
         return path in paths or (path.startswith("files/") and file_exists(path))
 
+    page_slugs = {
+        str(o.canvas_id): k.path
+        for k, o in sorted(objs.items())
+        if isinstance(o, Page) and o.canvas_id
+    }
+    for fpath, entry in sorted(meta.files.items()):
+        if entry.stable_page is not None and entry.stable_page in page_slugs:
+            issues.append(
+                Issue(
+                    "files/_meta.yaml",
+                    f"files.{fpath.removeprefix('files/')}: stable_page {entry.stable_page} "
+                    f"is also {page_slugs[entry.stable_page]}",
+                )
+            )
+
     fronts = [k.path for k, o in sorted(objs.items()) if isinstance(o, Page) and o.front_page]
     for extra in fronts[1:]:
         issues.append(Issue(extra, f"front_page: true is also set on {fronts[0]}"))
