@@ -19,7 +19,7 @@ from canvas_sync.config import CourseConfig
 from canvas_sync.errors import CanvasAPIError, GuardBlocked
 from canvas_sync.model.base import Kind
 from canvas_sync.model.overrides import Override
-from canvas_sync.model.roster import TEST_STUDENT_REF
+from canvas_sync.model.roster import TEST_STUDENT_QUERY, TEST_STUDENT_REF
 from canvas_sync.plan.core import Action, Operation, Risk, RiskKind
 from canvas_sync.remote.http import CanvasClient
 
@@ -349,9 +349,7 @@ class SubmissionGuard:
         if TEST_STUDENT_REF in refs:  # the Student View test student, whatever student_ref is
             refs.discard(TEST_STUDENT_REF)
             test_users = self._get_list(
-                f"/courses/{self.config.course_id}/users",
-                path,
-                {"enrollment_type[]": ["student_view"]},
+                f"/courses/{self.config.course_id}/users", path, dict(TEST_STUDENT_QUERY)
             )
             if len(test_users) == 1:  # ambiguous or absent: unresolved, so counted as removed
                 by_id.add(int(test_users[0]["id"]))

@@ -16,7 +16,7 @@ from rich.console import Console
 
 from canvas_sync.config import CourseConfig
 from canvas_sync.errors import ValidationError
-from canvas_sync.model.roster import TEST_STUDENT_REF, RosterCache
+from canvas_sync.model.roster import TEST_STUDENT_QUERY, TEST_STUDENT_REF, RosterCache
 from canvas_sync.model.serialize import load_yaml
 from canvas_sync.remote.context import FetchContext
 from canvas_sync.remote.http import CanvasClient
@@ -114,10 +114,7 @@ def _add_test_student(client: CanvasClient, cfg: CourseConfig, out: dict[str, in
     It has no real login or SIS id. A real student already holding the ref is an error (the
     ref would be ambiguous); several test students are ambiguous too, so none is added.
     """
-    found: list[dict[str, Any]] = client.get(
-        f"/courses/{cfg.course_id}/users",
-        {"enrollment_type[]": "student_view", "enrollment_state[]": "active"},
-    )
+    found: list[dict[str, Any]] = client.get(f"/courses/{cfg.course_id}/users", TEST_STUDENT_QUERY)
     if not found:
         return
     if TEST_STUDENT_REF in out:

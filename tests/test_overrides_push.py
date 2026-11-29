@@ -594,3 +594,28 @@ def test_test_student_override_round_trips_by_reserved_alias(tmp_path: Path) -> 
     (put,) = env.writes()
     assert put.body["assignment_override"]["student_ids"] == [tid]
     env.fake.assert_submissions_intact(snapshot)
+
+
+def test_test_student_in_a_set_with_real_students_round_trips(tmp_path: Path) -> None:
+    from canvas_sync.remote import roster as roster_reader
+
+    env = Env(tmp_path, roster=False)
+    tid = env.fake.add_user("Test Student", role="StudentViewEnrollment")["id"]
+    env.cache = roster_reader.read(
+        env.client,
+        FetchContext(
+            config=CFG, tz=CFG.tz, bodies=Bodies(), previous=None, roster=RosterCache(),
+            ignore=IgnoreRules(lines=[]), blob_store=BlobStore(tmp_path),
+        ),
+    )  # fmt: skip
+    a = base_assignment(env)
+    ann = env.users["ann"]
+    add_override(env.fake, a["id"], student_ids=[tid, ann], title="Mixed")
+    base = env.fetch()
+    cur = current(base)
+    assert cur.overrides[0].students == ["ann", "test-student"]
+    moved = cur.overrides[0].model_copy(update={"due": cur.due})
+    _, result = env.push(base, edit(base, only_path(base), overrides=[moved]))
+    assert result.error is None
+    (put,) = env.writes()
+    assert sorted(put.body["assignment_override"]["student_ids"]) == sorted([tid, ann])

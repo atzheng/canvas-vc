@@ -13,6 +13,9 @@ from canvas_sync.model.overrides import Override
 
 TEST_STUDENT_REF = "test-student"  # reserved ref for the Student View test student
 
+# GET /users query for the test student(s); shared by the roster reader and SubmissionGuard.
+TEST_STUDENT_QUERY = {"enrollment_type[]": "student_view", "enrollment_state[]": "active"}
+
 
 class Roster(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
