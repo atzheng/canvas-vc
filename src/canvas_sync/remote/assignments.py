@@ -28,6 +28,7 @@ from canvas_sync.errors import GuardBlocked, ValidationError
 from canvas_sync.model.assignment import Assignment
 from canvas_sync.model.base import CanvasObject, Kind, ObjectKey
 from canvas_sync.model.overrides import Override, validate_overrides
+from canvas_sync.model.roster import unknown_ref_id
 from canvas_sync.plan.assignments import (
     AUTO_TITLE,
     AssignmentGroup,
@@ -381,9 +382,6 @@ def _fields(
     return out
 
 
-_UNKNOWN = "unknown:"
-
-
 @dataclass(frozen=True)
 class _Target:
     """An override audience in Canvas ids: ("section"|"group", {id}) or ("students", ids)."""
@@ -392,19 +390,13 @@ class _Target:
     ids: frozenset[int]
 
 
-def _unknown_id(ref: str) -> int | None:
-    if ref.startswith(_UNKNOWN) and ref[len(_UNKNOWN) :].isdigit():
-        return int(ref[len(_UNKNOWN) :])
-    return None
-
-
 def _resolve(o: Override, ctx: ApplyContext, path: str) -> _Target:
     """Canvas ids for an override's target; ValidationError (no student names) if any is unknown."""
     if o.students is not None:
         ids: set[int] = set()
         missing = 0
         for ref in o.students:
-            uid = _unknown_id(ref)
+            uid = unknown_ref_id(ref)
             if uid is None:
                 uid = ctx.roster.students.get(ref)
             if uid is None:
@@ -420,7 +412,7 @@ def _resolve(o: Override, ctx: ApplyContext, path: str) -> _Target:
     kind, name = ("section", o.section) if o.section is not None else ("group", o.group)
     assert name is not None
     table = ctx.roster.sections if kind == "section" else ctx.roster.groups
-    oid = _unknown_id(name)
+    oid = unknown_ref_id(name)
     if oid is None:
         oid = table.get(name)
     if oid is None:

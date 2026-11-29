@@ -184,12 +184,22 @@ def _check_roster(
 ) -> None:
     ovs = list(overrides)
     if cache is None:
-        if not roster.sections:
-            return
-        # Without the cache only sections listed in roster.yaml can be checked.
-        ovs = [o for o in ovs if o.section is not None]
-        cache = RosterCache()
-    for problem in check_override_targets(ovs, roster, cache, where):
+        # Without the cache only sections listed in roster.yaml can be checked by name, but
+        # the format of an ``unknown:<id>`` ref needs no cache: always check it, so a
+        # malformed ref is refused before push writes anything.
+        problems = [
+            p
+            for p in check_override_targets(ovs, roster, RosterCache(), where)
+            if "malformed" in p.message
+        ]
+        if roster.sections:
+            sections = [o for o in ovs if o.section is not None]
+            for p in check_override_targets(sections, roster, RosterCache(), where):
+                if p not in problems:
+                    problems.append(p)
+    else:
+        problems = check_override_targets(ovs, roster, cache, where)
+    for problem in problems:
         issues.append(Issue(where, problem.message.partition(": ")[2], problem.severity))
 
 

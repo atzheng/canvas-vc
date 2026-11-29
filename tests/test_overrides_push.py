@@ -619,3 +619,39 @@ def test_test_student_in_a_set_with_real_students_round_trips(tmp_path: Path) ->
     assert result.error is None
     (put,) = env.writes()
     assert sorted(put.body["assignment_override"]["student_ids"]) == sorted([tid, ann])
+
+
+# ---- unknown:<id> refs at push level ------------------------------------------------------
+
+
+def test_unknown_section_and_group_ids_are_sent_as_ids(tmp_path: Path) -> None:
+    env = Env(tmp_path, roster=False)  # the cache knows no sections or groups
+    a = base_assignment(env)
+    base = env.fetch()
+    due = current(base).due
+    target = edit(
+        base,
+        only_path(base),
+        overrides=[
+            Override(section=f"unknown:{env.ba1}", due=due),
+            Override(group=f"unknown:{env.team}", due=due),
+        ],
+    )
+    _, result = env.push(base, target)
+    assert result.error is None
+    bodies = [w.body["assignment_override"] for w in env.writes() if w.method == "POST"]
+    assert sorted(b.get("course_section_id", 0) for b in bodies) == [0, env.ba1]
+    assert sorted(b.get("group_id", 0) for b in bodies) == [0, env.team]
+    assert "unknown" not in str([w.body for w in env.writes()])
+    assert env.assignment(a["id"])["id"] == a["id"]
+
+
+@pytest.mark.parametrize("bad", ["unknown:0", "unknown:-3", "unknown:٣", "unknown:abc"])
+def test_malformed_unknown_refs_refuse_before_any_write(tmp_path: Path, bad: str) -> None:
+    env = Env(tmp_path, roster=False)
+    base_assignment(env)
+    base = env.fetch()
+    for ov in (Override(section=bad), Override(group=bad), Override(students=[bad])):
+        with pytest.raises(ValidationError, match="not in the roster cache|unknown"):
+            env.push(base, edit(base, only_path(base), overrides=[ov]))
+        assert env.writes() == []

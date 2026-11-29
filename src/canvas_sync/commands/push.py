@@ -176,6 +176,9 @@ def check_repo(root: Path, *, allow_dirty: bool) -> tuple[str, str]:
 def check_validation(root: Path, console: Console) -> None:
     issues = validate_tree(root)
     errors = [i for i in issues if i.severity == "error"]
+    for issue in issues:
+        if issue.severity == "warning":
+            console.print(f"  warning: {issue}", markup=False, highlight=False)
     if not has_errors(issues):
         return
     for issue in errors[:20]:
