@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -127,5 +128,6 @@ def test_http(served: tuple[str, Path]) -> None:
 
 
 def test_cli_ui_help() -> None:
-    res = CliRunner().invoke(app, ["ui", "--help"])
-    assert res.exit_code == 0 and "--no-open" in res.output
+    res = CliRunner().invoke(app, ["ui", "--help"], env={"NO_COLOR": "1", "COLUMNS": "200"})
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", res.output)
+    assert res.exit_code == 0 and "--no-open" in plain
