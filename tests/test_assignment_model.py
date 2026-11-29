@@ -299,3 +299,11 @@ def test_check_override_targets_compares_students_by_id() -> None:
     assert len(errors) == 1 and "appears in more than one override" in errors[0].message
     fine = [Override(students=["amy"]), Override(students=["unknown:9", "bob"])]
     assert [q.severity for q in check_override_targets(fine, roster, cache, "a.md")] == ["warning"]
+
+
+def test_unknown_ref_id_rejects_huge_digit_strings() -> None:
+    from canvas_sync.model.roster import unknown_ref_id
+
+    assert unknown_ref_id("unknown:" + "9" * 18) == int("9" * 18)
+    assert unknown_ref_id("unknown:" + "9" * 19) is None
+    assert unknown_ref_id("unknown:" + "9" * 5000) is None

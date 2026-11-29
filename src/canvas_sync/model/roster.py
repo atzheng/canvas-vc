@@ -66,7 +66,8 @@ class TargetProblem(NamedTuple):
 def unknown_ref_id(ref: str) -> int | None:
     """The Canvas id in an ``unknown:<id>`` ref (a positive integer), else None."""
     tail = ref.removeprefix("unknown:")
-    if tail == ref or not tail.isascii() or not tail.isdigit() or int(tail) <= 0:
+    # At most 18 digits: longer is never a Canvas id (and int() raises past 4300 digits).
+    if tail == ref or len(tail) > 18 or not tail.isascii() or not tail.isdigit() or int(tail) <= 0:
         return None
     return int(tail)
 

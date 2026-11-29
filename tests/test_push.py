@@ -600,3 +600,34 @@ def test_user_bytes_survive_the_fast_forward(fake: FakeCanvas, s: Seed, repo: Pa
     assert gitops.is_ancestor(repo, "refs/remotes/canvas/main", "HEAD")
     again, _ = push(fake, repo)
     assert again.ops_total == 0
+
+
+# ---- unknown:<id> refs and push-time validation ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "ov",
+    [
+        '  - students: ["unknown:0"]\n    due: 2030-01-01\n',
+        '  - group: "unknown:-3"\n    due: 2030-01-01\n',
+        '  - section: "unknown:٣"\n    due: 2030-01-01\n',
+    ],
+)
+def test_malformed_unknown_ref_without_roster_cache_refuses_before_any_write(
+    fake: FakeCanvas, repo: Path, ov: str
+) -> None:
+    (repo / ".canvas" / "roster-cache.json").unlink(missing_ok=True)
+    edit(repo, "assignments/homework-1.md", "points: 10", "points: 10\noverrides:\n" + ov.rstrip())
+    edit(repo, "pages/notes.md", "Plain notes.", "Edited notes.")  # an earlier op that must not run
+    commit(repo)
+    refuses(fake, repo, ValidationError, "validation failed")
+
+
+def test_push_prints_validation_warnings(fake: FakeCanvas, repo: Path) -> None:
+    ov = '  - students: ["unknown:55"]\n    due: 2030-01-01\n'
+    edit(repo, "assignments/homework-1.md", "points: 10", "points: 10\noverrides:\n" + ov.rstrip())
+    commit(repo)
+    _, out = push(fake, repo)
+    assert (
+        "warning: assignments/homework-1.md: student 'unknown:55' is not in the roster cache" in out
+    )
