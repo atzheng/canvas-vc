@@ -89,9 +89,11 @@ def rich_progress(quiet: bool = False) -> ContextManager[Progress] # RichProgres
 Reporting only: a producer never changes requests, order or results because of it.
 `fetch_course` / `files.read_files_meta` take `progress=`; phases in order: `roster`,
 `files` (total = files listed; `bytes` totals the listed sizes, advanced per file whether
-downloaded or cached), `pages`, `assignments`, `announcements` (total = objects in the
+downloaded or cached, and per chunk while a file downloads), `pages`, `assignments`, `announcements` (total = objects in the
 id/path map), `modules`. `fetch` and `pull` take `--quiet`. Push passes the same
-object to `apply()` and the post-push fetch.
+object to `apply()` and the post-push fetch. A phase may be announced twice with the same
+name (`phase("files")`, then `phase("files", N)` once the total is known); a renderer treats the
+second call as replacing the first.
 
 ## 2. Repository a user edits (the "course tree")
 
@@ -425,9 +427,14 @@ class CanvasClient:
     def put(self, path: str, data=None, json=None) -> Any
     def delete(self, path: str, params=None) -> Any
     def upload_file(self, folder_path: str, name: str, content: bytes,
-                    on_duplicate: Literal["overwrite"] = "overwrite") -> dict   # 3-step upload
-    def download(self, url: str) -> bytes
+                    on_duplicate: Literal["overwrite"] = "overwrite",
+                    on_chunk: Callable[[int], None] | None = None) -> dict   # 3-step upload
+    def download(self, url: str, on_chunk: Callable[[int], None] | None = None) -> bytes
 ```
+
+`on_chunk(n)` is observation only (progress): it gets the size of each new piece of the
+download body, or of the upload content as step 2 sends it (a retry never re-reports bytes).
+Requests, bodies and results are identical with and without it.
 
 - Every call checks `(method, path)` against `remote/allowlist.py` before any
   network I/O, and raises `ForbiddenEndpoint` if it isn't listed. `mode="read"`
@@ -669,7 +676,7 @@ def apply(plan: Plan, client: CanvasClient, ctx: ApplyContext, *, confirmed: set
 `apply` reports progress only: `progress.phase(phase, len(plan.ops))`, then per operation
 `advance(0, label="[i/N] <action> <path>")` before and `advance(1, label=same)` after it (the
 pre-flight pass is silent). It never changes requests, order or stop-at-first-failure. `files._upload`
-calls `progress.bytes(upload_done, upload_total)` after each upload (whole-file granularity).
+calls `progress.bytes(upload_done, upload_total)` after each upload (and per chunk while the file is sent).
 Push passes one renderer to the first `apply`, the second pass (`phase="relinking"`) and the post-push
 fetch; `canvas push` takes `--quiet`.
 

@@ -120,3 +120,76 @@ def test_rich_renderer_runs_on_tty(tmp_path: Path) -> None:
     buf = io.StringIO()
     with progress_mod.RichProgress(Console(file=buf, force_terminal=True)) as p:
         run_fetch(root, fake.client("read"), load_config(root), p)
+
+
+def make_rich_fake() -> FakeCanvas:
+    from tests.fake_canvas.modules import add_item, add_module
+
+    f = make_fake()
+    f.add_user("Ada Testperson")
+    mod = add_module(f, "Week 1")
+    add_item(f, int(mod["id"]), "SubHeader", title="Intro")
+    return f
+
+
+def test_progress_does_not_change_requests_cached_fetch(tmp_path: Path) -> None:
+    """Second (cached) fetch, with a module and a student in the course."""
+    runs: list[list[tuple[str, str, str]]] = []
+    for name, prog in (("a", NullProgress()), ("b", Recording())):
+        fake = make_rich_fake()
+        root = fresh_repo(fake, tmp_path, name)
+        run_fetch(root, fake.client("read"), load_config(root), NullProgress())  # warm caches
+        mark = len(fake.log)
+        run_fetch(root, fake.client("read"), load_config(root), prog)
+        runs.append(log(fake)[mark:])
+    assert runs[0] == runs[1] and runs[0]
+    assert not any("download" in path for _, path, _ in runs[1])  # cached: no file downloads
+
+
+def test_malformed_size_does_not_raise(tmp_path: Path) -> None:
+    from canvas_sync.remote.files import _size
+
+    assert _size({"size": "abc"}) == 0
+    assert _size({"size": None}) == 0
+    assert _size({"size": [1]}) == 0
+    assert _size({"size": -5}) == 0
+    assert _size({"size": "7"}) == 7
+    fake = make_fake()
+    for f in fake.files.values():
+        f["size"] = "n/a"
+    root = fresh_repo(fake, tmp_path, "m")
+    run_fetch(root, fake.client("read"), load_config(root), Recording())
+
+
+def test_download_reports_chunks_and_same_bytes() -> None:
+    import httpx
+
+    from canvas_sync.remote.http import CanvasClient
+
+    body = [b"a" * 10, b"b" * 7, b"c" * 3]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=iter(body))
+
+    c = CanvasClient(
+        "https://canvas.test", "t", course_id=101, mode="read",
+        transport=httpx.MockTransport(handler), sleep=lambda s: None,
+    )  # fmt: skip
+    got: list[int] = []
+    data = c.download("https://cdn.example.com/x", on_chunk=got.append)
+    assert data == b"".join(body) == c.download("https://cdn.example.com/x")
+    assert got == [10, 7, 3]
+
+
+def test_upload_reports_bytes_and_sends_same_request(tmp_path: Path) -> None:
+    sent: list[int] = []
+    results = []
+    for cb in (None, sent.append):
+        fake = make_fake()
+        folder = next(iter(fake.folders.values()))
+        client = fake.client("write")
+        mark = len(fake.log)
+        res = client.upload_file(str(folder["full_name"]), "u.bin", b"x" * 200_000, on_chunk=cb)
+        results.append((res["size"], log(fake)[mark:]))
+    assert results[0] == results[1]
+    assert sum(sent) == 200_000 and len(sent) > 1
